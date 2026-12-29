@@ -13,7 +13,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,19 +38,16 @@ import androidx.compose.ui.unit.sp
 
 /* The frosted-glass look shared by the app drawer and settings. */
 
-/** A frosted wash over the blurred wallpaper: light in the dark theme, brighter in the light. */
+/** A faint wash of the text colour, for controls sitting on a piece. */
 @Composable
-fun glass(a: Float): Color = if (LocalPal.current.dark) Color.White.copy(alpha = a) else Color.White.copy(alpha = (a * 4f).coerceAtMost(0.7f))
-
-@Composable
-fun glassEdge(): Color = if (LocalPal.current.dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.5f)
+fun glass(a: Float): Color = LocalPal.current.fg.copy(alpha = a)
 
 /**
  * The frosted wallpaper filling the screen, then a wash of the theme. [progress] is read only while
  * drawing, so fading it in and out doesn't recompose anything.
  */
 @Composable
-fun GlassBackdrop(st: HomeState, progress: () -> Float) {
+fun GlassBackdrop(st: HomeState, wash: Float = 0.72f, progress: () -> Float) {
     val pal = LocalPal.current
     val frosted = st.glass
     if (frosted != null) {
@@ -70,7 +66,7 @@ fun GlassBackdrop(st: HomeState, progress: () -> Float) {
     }
     Box(
         Modifier.fillMaxSize().graphicsLayer { alpha = progress().coerceIn(0f, 1f) }
-            .background(pal.l0.copy(alpha = if (frosted != null) (0.46f * st.glassTint).coerceIn(0f, 0.95f) else 0.84f)),
+            .background(pal.l0.copy(alpha = if (frosted != null) (wash * st.glassTint).coerceIn(0f, 0.95f) else 0.84f)),
     )
 }
 
@@ -78,19 +74,9 @@ fun GlassBackdrop(st: HomeState, progress: () -> Float) {
 fun GlassButton(glyph: String, size: Dp = 38.dp, onClick: () -> Unit) {
     val pal = LocalPal.current
     Box(
-        Modifier.size(size).clip(CircleShape).background(glass(if (size > 40.dp) 0.12f else 0.08f))
-            .border(1.dp, glassEdge(), CircleShape).clickable(onClick = onClick),
+        Modifier.size(size).flat(CircleShape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Glyph(glyph, size = size * 0.5f, color = if (size > 40.dp) pal.fg else pal.sub) }
-}
-
-/** A round accent badge holding a symbol. */
-@Composable
-fun GlassBadge(glyph: String, size: Dp = 38.dp) {
-    val pal = LocalPal.current
-    Box(Modifier.size(size).clip(CircleShape).background(pal.acc.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-        Glyph(glyph, size = size * 0.52f, color = pal.acc)
-    }
 }
 
 /** An app's icon on glass: themed (and coloured) icons get a frosted tile (no sheen line: the user didn't like it), others draw as they are. */
@@ -103,38 +89,25 @@ fun GlassIcon(app: AppEntry, size: Dp) {
         // Coloured icons get a faint wash of their own colour on the glass too.
         val wash = if (c != pal.acc) c.copy(alpha = 0.14f) else Color.Transparent
         Box(
-            Modifier.size(size).clip(shape).background(glass(0.12f)).background(wash).border(1.dp, Color.White.copy(alpha = 0.20f), shape),
+            Modifier.size(size).clip(shape).background(Color.White.copy(alpha = if (pal.dark) 0.12f else 0.48f)).background(wash).border(1.dp, Color.White.copy(alpha = 0.20f), shape),
             contentAlignment = Alignment.Center,
         ) { Image(app.mono, app.label, Modifier.size(size * 0.86f), colorFilter = ColorFilter.tint(c)) }
     } else AppIcon(app, size)
 }
 
-/** Your home screen in miniature: the wallpaper, the clock in pieces, the dock. [w] is its width. */
+/** The dock in miniature: up to [count] pinned apps [cell] wide, a line, then search. */
 @Composable
-fun HomePreview(st: HomeState, w: Dp) {
+fun MiniDock(st: HomeState, cell: Dp, count: Int, modifier: Modifier) {
     val pal = LocalPal.current
-    val pic = st.wallPreview ?: st.glass
-    val shape = RoundedCornerShape(w * 0.15f)
-    Box(Modifier.size(w, w * 2f).clip(shape).background(pal.l0).border(1.dp, glassEdge(), shape)) {
-        if (pic != null) Image(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.High)
-        Column(Modifier.align(Alignment.TopCenter).padding(top = w * 0.32f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(w * 0.5f, w * 0.2f).clip(RoundedCornerShape(w * 0.05f)).background(pal.l1), contentAlignment = Alignment.Center) {
-                val time = androidx.compose.runtime.remember { android.text.format.DateFormat.format("h:mm", System.currentTimeMillis()).toString() }
-                Title(time, size = (w.value * 0.12f).sp)
-            }
-            Spacer(Modifier.height(w * 0.015f))
-            Row(horizontalArrangement = Arrangement.spacedBy(w * 0.015f)) {
-                Box(Modifier.size(w * 0.29f, w * 0.08f).clip(RoundedCornerShape(w * 0.03f)).background(pal.l1))
-                Box(Modifier.size(w * 0.19f, w * 0.08f).clip(RoundedCornerShape(w * 0.03f)).background(pal.acc))
-            }
+    Row(
+        modifier.padding(bottom = cell * 0.24f).frosted(st, CircleShape, wash = 0.78f, edge = 0.09f).padding(horizontal = cell * 0.14f).height(cell * 1.1f),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        st.pinned.mapNotNull { st.app(it) }.take(count).forEach { app ->
+            Box(Modifier.size(cell), contentAlignment = Alignment.Center) { PieceIcon(app, cell * 0.64f) }
         }
-        Row(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = w * 0.09f).clip(RoundedCornerShape(w * 0.06f)).background(pal.l1)
-                .padding(w * 0.03f),
-            horizontalArrangement = Arrangement.spacedBy(w * 0.025f),
-        ) {
-            st.pinned.take(4).mapNotNull { st.app(it) }.forEach { GlassIcon(it, w * 0.12f) }
-        }
+        Box(Modifier.size(1.dp, cell * 0.44f).background(pal.fg.copy(alpha = 0.16f)))
+        Box(Modifier.size(cell), contentAlignment = Alignment.Center) { AppsSearchIcon(cell * 0.52f, pal.acc) }
     }
 }
 
@@ -152,13 +125,17 @@ fun Dot(modifier: Modifier = Modifier, size: Dp = 9.dp) {
  */
 @Composable
 fun Modifier.frosted(st: HomeState, shape: androidx.compose.ui.graphics.Shape, wash: Float = 0.30f, edge: Float = 0.22f): Modifier {
+    return this.clip(shape).frost(st, wash).border(1.dp, Color.White.copy(alpha = edge), shape)
+}
+
+/** The glass itself, filling whatever it's on: the frosted wallpaper and a wash of the theme. */
+@Composable
+fun Modifier.frost(st: HomeState, wash: Float): Modifier {
     val pal = LocalPal.current
     val pic = st.glass
     // How dark the glass is can be set in Look (glassTint, 1 = as designed).
-    val tint = if (pic != null) pal.l0.copy(alpha = (wash * st.glassTint).coerceIn(0f, 0.95f)) else pal.l1.copy(alpha = 0.88f)
-    return this.clip(shape)
-        .then(FrostElement(pic, tint, androidx.compose.ui.platform.LocalView.current))
-        .border(1.dp, Color.White.copy(alpha = edge), shape)
+    val tint = if (pic != null) pal.l0.copy(alpha = (wash * st.glassTint).coerceIn(0f, 0.95f)) else pal.l1.copy(alpha = maxOf(0.88f, wash))
+    return this.then(FrostElement(pic, tint, androidx.compose.ui.platform.LocalView.current))
 }
 
 /** Draws the frosted wallpaper copy at the screen position of the piece, then the wash. A node, so it costs no composition. */
@@ -199,17 +176,14 @@ private class FrostNode(var pic: androidx.compose.ui.graphics.ImageBitmap?, var 
     }
 }
 
-/** A small square button on the home screen: frosted, or rose when [accent] (＋, Done). */
+/** The head of a full-screen page: an optional way back, its name, and round buttons at the end. */
 @Composable
-fun GlassSquare(glyph: String, accent: Boolean, glyphSize: Dp = 17.dp, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    val st = HomeState.get(androidx.compose.ui.platform.LocalContext.current)
-    val shape = RoundedCornerShape(10.dp)
-    Box(
-        Modifier.size(30.dp).then(if (accent) Modifier.clip(shape).background(pal.acc) else Modifier.frosted(st, shape, wash = 0.42f, edge = 0.16f))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Glyph(glyph, size = glyphSize, color = if (accent) pal.ink else pal.fg) }
+fun PageHead(title: String, back: (() -> Unit)? = null, buttons: @Composable () -> Unit = {}) {
+    Row(Modifier.height(48.dp).padding(start = if (back == null) 6.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (back != null) { GlassButton("arrow_back", 44.dp, back); Spacer(Modifier.width(13.dp)) }
+        Lbl(title, Modifier.weight(1f), size = 21.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { buttons() }
+    }
 }
 
 /** Unread notifications: a small rose bar just under an icon, the same everywhere (dock, home, folders, drawer). */

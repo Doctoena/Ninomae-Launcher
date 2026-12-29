@@ -67,6 +67,42 @@ object Glass {
         }.getOrNull()
     }
 
+    // Samsung's foldables keep a wallpaper for each screen, chosen with these on top of Android's own flags.
+    private const val INNER_SCREEN = 4
+    private const val COVER_SCREEN = 16
+
+    /** Both screens of a foldable, as wide by high. */
+    private fun foldScreens(): Pair<IntArray, IntArray>? = when {
+        (android.os.Build.MODEL ?: "").startsWith("SM-F966") -> intArrayOf(1968, 2184) to intArrayOf(1080, 2520) // Galaxy Z Fold 7
+        else -> null
+    }
+
+    /**
+     * Hands Android the middle of the picture, already cut to the screen: given the whole of a wide one, Samsung
+     * shows its left side. The glass takes the middle too, so the two always line up. Returns the wallpaper's id.
+     */
+    private fun put(ctx: Context, src: Bitmap): Int {
+        val wm = WallpaperManager.getInstance(ctx)
+        foldScreens()?.let { (inner, cover) ->
+            val both = runCatching {
+                wm.setBitmap(middle(src, inner[0], inner[1]), null, true, WallpaperManager.FLAG_SYSTEM or INNER_SCREEN)
+                wm.setBitmap(middle(src, cover[0], cover[1]), null, true, WallpaperManager.FLAG_SYSTEM or COVER_SCREEN)
+            }.onFailure { android.util.Log.w("Ninomae", "couldn't set both screens' wallpapers", it) }.isSuccess
+            if (both) return currentId(ctx)
+        }
+        val b = ctx.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
+        wm.setBitmap(middle(src, b.width(), b.height()), null, true, WallpaperManager.FLAG_SYSTEM)
+        return currentId(ctx)
+    }
+
+    /** The middle of [src] in the shape of a [w] × [h] screen, no bigger than the picture has pixels for. */
+    private fun middle(src: Bitmap, w: Int, h: Int): Bitmap {
+        val k = minOf(src.width / w.toFloat(), src.height / h.toFloat())
+        val cw = (w * k).toInt().coerceIn(1, src.width)
+        val ch = (h * k).toInt().coerceIn(1, src.height)
+        return Bitmap.createBitmap(src, (src.width - cw) / 2, (src.height - ch) / 2, cw, ch)
+    }
+
     /** Sets [uri] as the home screen wallpaper; returns its blurred copy, a small sharp one and its main colour. */
     suspend fun setWallpaper(ctx: Context, uri: Uri, level: Int = 1): Set? = withContext(Dispatchers.IO) {
         runCatching {
@@ -78,7 +114,7 @@ object Glass {
                     d.setTargetSize((info.size.width * k).toInt(), (info.size.height * k).toInt())
                 }
             }
-            val id = WallpaperManager.getInstance(ctx).setBitmap(src, null, true, WallpaperManager.FLAG_SYSTEM)
+            val id = put(ctx, src)
             val small = Bitmap.createScaledBitmap(src, 200, (src.height * 200f / src.width).toInt().coerceAtLeast(1), true)
             baseFile(ctx).outputStream().use { small.compress(Bitmap.CompressFormat.PNG, 100, it) }
             mediumFile(ctx).delete()

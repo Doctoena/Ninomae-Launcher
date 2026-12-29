@@ -93,6 +93,11 @@ fun HomeGrid(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
         shownScreen = screen
         pager.scrollToPage((if (onFeed) 0 else pageOn[screen] ?: off).coerceIn(0, pages - 1))
     }
+    // The clock drawer on the cover follows the pages: out on the first one, tucked into the bar on the others.
+    SideEffect { ui.pager = pager }
+    LaunchedEffect(pager, off) {
+        androidx.compose.runtime.snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction - off }.collect { ui.pagePos = it }
+    }
     LaunchedEffect(pager.currentPage, off) {
         if (shownScreen == screen) pageOn[screen] = pager.currentPage
         ui.page = pager.currentPage - off
@@ -159,13 +164,16 @@ fun HomeGrid(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
                 ui.cellH = with(density) { ch.toPx() }
                 ui.cellWdp = cw.value
                 ui.cellHdp = ch.value
+                ui.heldPx = with(density) { ch.toPx() } * st.heldRows(screen, pager.currentPage - off)
             }
             HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = !dragging, beyondViewportPageCount = 1) { pagerPage ->
-                if (pagerPage < off) { FeedPage(st, ui, compact); return@HorizontalPager }
+                if (pagerPage < off) { FeedPage(st, ui); return@HorizontalPager }
                 val page = pagerPage - off
                 Box(Modifier.fillMaxSize().desktopGestures(st, ui)) {
-                    if (dotsShown) Box(Modifier.fillMaxSize().graphicsLayer { alpha = ui.editFade }) { EditDots(cols, rows, cw, ch) }
-                    st.home.filter { it.screen == screen && it.page == page }.forEach { item ->
+                    if (dotsShown) Box(Modifier.fillMaxSize().graphicsLayer { alpha = ui.editFade }) { EditDots(cols, rows, cw, ch, st.heldRows(screen, page)) }
+                    val items = st.home.filter { it.screen == screen && it.page == page && !st.underDrawer(it) }
+                    if (!compact) SideStrips(st, items, cw, ch)
+                    items.forEach { item ->
                         key(item.id) { ItemView(st, ui, item, cw, ch, badged) }
                     }
                     if (dragging && ui.page == page) DropHint(st, ui, cw, ch)
@@ -218,9 +226,11 @@ private fun Modifier.desktopGestures(st: HomeState, ui: Ui): Modifier = composed
                     if (mode == 1 || mode == -1) ui.gesturing = true
                 }
                 val travel = ui.screenHpx * 0.5f
+                // The search drawer keeps up with the finger: it's most of the screen tall.
+                val rise = ui.screenHpx * 0.7f
                 when (mode) {
                     1 -> ui.deck = (ui.deck + dy / travel).coerceIn(0f, 1f)
-                    -1 -> ui.sheet = (ui.sheet - dy / travel).coerceIn(0f, 1f)
+                    -1 -> ui.sheet = (ui.sheet - dy / rise).coerceIn(0f, 1f)
                 }
             }
         }
@@ -291,7 +301,7 @@ private fun ItemView(st: HomeState, ui: Ui, item: HomeItem, cw: Dp, ch: Dp, badg
                     }
                 }
             }
-            "widget" -> AndroidWidget(item.widgetId, cw.value * item.w - 8, ch.value * item.h - 8, Modifier.clip(RoundedCornerShape(Rad.normal)))
+            "widget" -> AndroidWidget(item.widgetId, cw.value * item.w - 8, ch.value * item.h - 8, Modifier.clip(RoundedCornerShape(OUTER)))
             "nwidget" -> NinomaeWidget(st, ui, item.kind)
             "stack" -> WidgetStack(st, ui, item, cw.value * item.w - 8, ch.value * item.h - 8)
         }
@@ -336,18 +346,18 @@ fun FolderIcon(st: HomeState, item: HomeItem, size: Dp) {
     val pal = LocalPal.current
     val shape = iconShape(size)
     val apps = item.apps.take(4).map { st.app(it) }
-    // Two apps side by side, bigger; three or four in a 2 × 2, all centred in a glass square.
-    val cell = if (apps.size <= 2) size * 0.4f else size * 0.33f
-    val gap = size * 0.06f
+    // Two apps side by side, bigger; three or four in a 2 × 2, all centred on a square of dark glass.
+    val cell = if (apps.size <= 2) size * 0.4f else size * 0.31f
+    val gap = size * 0.04f
     // Frosted like the dock: the blurred wallpaper behind it reads clearly against the sharp one around it.
     Box(
-        Modifier.size(size).frosted(st, shape, wash = 0.34f, edge = 0.26f),
+        Modifier.size(size).frosted(st, shape, wash = 0.74f, edge = 0.10f),
         contentAlignment = Alignment.Center,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             apps.chunked(2).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    row.forEach { a -> if (a != null) GlassIcon(a, cell) else AppIcon(null, cell) }
+                    row.forEach { a -> if (a != null) PieceIcon(a, cell) else AppIcon(null, cell) }
                 }
             }
         }
@@ -355,7 +365,7 @@ fun FolderIcon(st: HomeState, item: HomeItem, size: Dp) {
 }
 
 /**
- * Edit mode on one item (E2b): a faint outline until you tap it; tapped, it lights up with handles on
+ * Edit mode on one item: a faint outline until you tap it; tapped, it lights up with handles on
  * its edges to drag to a new size, and the bottom bar turns into its card. Hold still drags it.
  */
 @Composable
@@ -363,7 +373,7 @@ private fun EditLayer(st: HomeState, ui: Ui, item: HomeItem, cw: Dp, ch: Dp, hol
     val pal = LocalPal.current
     val sel = ui.selected == item.id
     val other = ui.selected != null && !sel
-    val shape = RoundedCornerShape(Rad.normal + 4.dp)
+    val shape = RoundedCornerShape(if (item.isWidget || item.type == "folder" && (item.w > 1 || item.h > 1)) DRAWER_R else OUTER)
     Box(
         Modifier.fillMaxSize()
             .then(
@@ -420,10 +430,25 @@ private fun EdgeHandle(modifier: Modifier, side: Alignment, vertical: Boolean, c
     }
 }
 
+/** Unfolded, icons one above the other along the left edge share a strip of glass, as a dock standing up. */
+@Composable
+private fun SideStrips(st: HomeState, items: List<HomeItem>, cw: Dp, ch: Dp) {
+    val rows = items.filter { it.x == 0 && it.w == 1 && it.h == 1 && !it.isWidget }.map { it.y }.sorted()
+    var from = 0
+    for (i in rows.indices) {
+        if (i < rows.lastIndex && rows[i + 1] == rows[i] + 1) continue
+        if (i > from) Box(
+            Modifier.offset(4.dp, ch * rows[from] + 4.dp).size(cw - 8.dp, ch * (i - from + 1) - 8.dp)
+                .frosted(st, RoundedCornerShape(DRAWER_R), wash = 0.72f, edge = 0.09f),
+        )
+        from = i + 1
+    }
+}
+
 /** Edit mode's grid: small dots where cells meet, instead of boxes over everything. */
 @Composable
-private fun EditDots(cols: Int, rows: Int, cw: Dp, ch: Dp) {
-    for (x in 1 until cols) for (y in 1 until rows) {
+private fun EditDots(cols: Int, rows: Int, cw: Dp, ch: Dp, held: Int) {
+    for (x in 1 until cols) for (y in held + 1 until rows) {
         Box(Modifier.offset(cw * x - 2.dp, ch * y - 2.dp).size(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.35f)))
     }
 }
@@ -441,17 +466,11 @@ private fun DropHint(st: HomeState, ui: Ui, cw: Dp, ch: Dp) {
     if (target != null && (stacking || (key != null && (target.type == "folder" || target.type == "app")))) {
         Box(
             Modifier.offset(cw * target.x, ch * target.y).size(cw * target.w, ch * target.h).padding(4.dp)
-                .clip(RoundedCornerShape(Rad.normal)).background(pal.acc.copy(alpha = 0.12f))
-                .border(2.dp, pal.acc, RoundedCornerShape(Rad.normal)),
+                .clip(RoundedCornerShape(OUTER)).background(pal.acc.copy(alpha = 0.12f))
+                .border(2.dp, pal.acc, RoundedCornerShape(OUTER)),
             contentAlignment = Alignment.Center,
         ) {
-            if (stacking) Piece(Modifier.height(32.dp), RoundedCornerShape(Rad.segment), pal.acc) {
-                Row(Modifier.padding(horizontal = 12.dp).align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
-                    Glyph("layers", size = 17.dp, color = pal.ink)
-                    Spacer(Modifier.width(6.dp))
-                    Lbl("Stack", size = 13.sp, color = pal.ink, weight = FontWeight.SemiBold)
-                }
-            }
+            if (stacking) Pill("Stack")
         }
         return
     }
@@ -461,8 +480,8 @@ private fun DropHint(st: HomeState, ui: Ui, cw: Dp, ch: Dp) {
     val oy by animateDpAsState(ch * y, label = "hy")
     Box(
         Modifier.offset(ox, oy).size(cw * w, ch * h).padding(4.dp)
-            .clip(RoundedCornerShape(Rad.normal)).background(pal.acc.copy(alpha = 0.16f))
-            .border(1.5.dp, pal.acc.copy(alpha = 0.7f), RoundedCornerShape(Rad.normal)),
+            .clip(RoundedCornerShape(OUTER)).background(pal.acc.copy(alpha = 0.16f))
+            .border(1.5.dp, pal.acc.copy(alpha = 0.7f), RoundedCornerShape(OUTER)),
     )
 }
 
@@ -485,28 +504,27 @@ fun NinomaeWidget(st: HomeState, ui: Ui, kind: String, preview: Boolean = false)
     val pal = LocalPal.current
     val ctx = LocalContext.current
     val media by Media.now.collectAsState()
-    val all = RoundedCornerShape(Rad.normal)
     when (kind) {
         "stack" -> Widgets(st, ui, Modifier.fillMaxWidth())
-        "greeting" -> Greeting(st, all, Modifier.clickable { ui.toggle(Layer.Deck) })
-        "player" -> media?.let { PlayerCard(it, all) } ?: if (!ui.editing && !preview) Unit else Box(Modifier.fillMaxWidth().height(92.dp).frosted(st, all, wash = 0.34f, edge = 0.2f)) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Cover(null, 68.dp)
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Title("Nothing playing", size = 16.sp)
-                    Lbl(if (st.notifAccess) "Play something and it shows here" else "Allow notification access in settings", size = 12.sp, color = pal.sub, maxLines = 2)
-                }
+        "greeting" -> Greeting(st, Modifier.fillMaxWidth().height(68.dp).panel(st, RoundedCornerShape(24.dp)).clickable { ui.toggle(Layer.Deck) })
+        "player" -> media?.let { Box(Modifier.panel(st).padding(8.dp)) { PlayerPieces(it, slim = true) } } ?: if (!ui.editing && !preview) Unit else Row(
+            Modifier.fillMaxWidth().height(84.dp).panel(st).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Cover(null, 50.dp)
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Lbl("Nothing playing", size = 15.sp, weight = FontWeight.SemiBold)
+                Lbl(if (st.notifAccess) "Play something and it shows here" else "Allow notification access in settings", size = 12.sp, color = pal.sub, maxLines = 2)
             }
         }
         "jump" -> {
             val items = jumpItems(st)
-            if (items.isEmpty()) Box(Modifier.fillMaxWidth().height(64.dp).frosted(st, all, wash = 0.34f, edge = 0.2f)) {
-                Lbl("Apps you open show up here", Modifier.align(Alignment.Center), size = 13.sp, color = pal.sub)
-            } else JumpBack(st, items, all)
+            if (items.isEmpty()) Box(Modifier.fillMaxWidth().height(64.dp).panel(st, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
+                Lbl("Apps you open show up here", size = 13.sp, color = pal.sub)
+            } else Box(Modifier.panel(st).padding(8.dp)) { JumpBack(st, items, Modifier.height(74.dp)) }
         }
         "clock" -> ClockSlab(st)
-        "calendar" -> CalendarWidget(st, ui, Modifier.fillMaxSize(), fit = true)
+        "calendar" -> CalendarWidget(st, ui, Modifier.fillMaxSize())
         "photos" -> PhotoWidget(st, ui, Modifier.fillMaxSize())
     }
 }
@@ -518,10 +536,10 @@ private fun WidgetStack(st: HomeState, ui: Ui, item: HomeItem, wDp: Float, hDp: 
     val pager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { item.apps.size })
     LaunchedEffect(pager.currentPage) { ui.stackPage[item.id] = pager.currentPage }
     Box(Modifier.fillMaxSize()) {
-        androidx.compose.foundation.pager.VerticalPager(pager, Modifier.fillMaxSize().clip(RoundedCornerShape(Rad.normal)), userScrollEnabled = !ui.editing) { i ->
+        androidx.compose.foundation.pager.VerticalPager(pager, Modifier.fillMaxSize().clip(RoundedCornerShape(OUTER)), userScrollEnabled = !ui.editing) { i ->
             val part = item.apps[i]
             Box(Modifier.fillMaxSize()) {
-                if (part.startsWith("w:")) AndroidWidget(part.drop(2).toIntOrNull() ?: 0, wDp, hDp, Modifier.clip(RoundedCornerShape(Rad.normal)))
+                if (part.startsWith("w:")) AndroidWidget(part.drop(2).toIntOrNull() ?: 0, wDp, hDp, Modifier.clip(RoundedCornerShape(OUTER)))
                 else NinomaeWidget(st, ui, part.drop(2))
             }
         }
@@ -537,10 +555,8 @@ private fun WidgetStack(st: HomeState, ui: Ui, item: HomeItem, wDp: Float, hDp: 
     }
 }
 
-/** A folder big enough to show its apps (BF1): frosted like the small ones, names under the apps, tap them straight from home. */
 /**
- * A folder stretched to 2 × 1 (P3c+): one glass pill with its name in a rose tab set inside it, then its
- * apps as they look everywhere else. When they don't all fit, the last spot says how many more.
+ * A folder stretched to 2 × 1: a panel with its name on a solid piece, joined to a piece holding its apps. When they don't all fit, the last spot says how many more.
  * Tap to open it, hold to move it.
  */
 @Composable
@@ -549,19 +565,18 @@ private fun FolderPill(st: HomeState, ui: Ui, item: HomeItem, badged: Set<String
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val h = minOf(maxHeight, 60.dp)
         val tabMax = maxWidth * 0.45f
-        val icon = h - 14.dp
-        val gap = 6.dp
+        val icon = h - 26.dp
+        val gap = 8.dp
         Row(
-            Modifier.fillMaxWidth().height(h).frosted(st, RoundedCornerShape(h / 2), wash = 0.34f, edge = 0.26f)
-                .holdable(onTap = { if (!ui.editing) ui.openFolder(item.id) }, onHold = hold).padding(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxWidth().height(h).panel(st, RoundedCornerShape(24.dp))
+                .holdable(onTap = { if (!ui.editing) ui.openFolder(item.id) }, onHold = hold).padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(GAP),
         ) {
             Box(
-                Modifier.fillMaxHeight().widthIn(max = tabMax).clip(RoundedCornerShape(50)).background(pal.acc).padding(horizontal = 14.dp),
+                Modifier.fillMaxHeight().widthIn(max = tabMax).flat(rowEnds(true, false, 18.dp), Tone.Solid).padding(horizontal = 13.dp),
                 contentAlignment = Alignment.Center,
-            ) { Lbl(item.name.ifBlank { "Folder" }, size = 14.sp, color = pal.ink, weight = FontWeight.Black, family = TitleFont) }
-            Spacer(Modifier.width(8.dp))
-            BoxWithConstraints(Modifier.weight(1f)) {
+            ) { Lbl(item.name.ifBlank { "Folder" }, size = 13.5.sp, color = pal.ink, weight = FontWeight.SemiBold) }
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().flat(rowEnds(false, true, 18.dp)).padding(horizontal = 9.dp), contentAlignment = Alignment.CenterStart) {
                 val slots = ((maxWidth + gap) / (icon + gap)).toInt().coerceAtLeast(1)
                 val apps = item.apps
                 val shown = if (apps.size <= slots) apps else apps.take(slots - 1)
@@ -569,66 +584,55 @@ private fun FolderPill(st: HomeState, ui: Ui, item: HomeItem, badged: Set<String
                     shown.forEach { k ->
                         val app = st.app(k)
                         Box {
-                            if (app != null) GlassIcon(app, icon) else AppIcon(null, icon)
+                            if (app != null) PieceIcon(app, icon) else AppIcon(null, icon)
                             if (st.dots && app != null && app.pkg in badged) NoteBar()
                         }
                     }
-                    if (apps.size > shown.size) Box(
-                        Modifier.size(icon).clip(iconShape(icon)).background(glass(0.10f)).border(1.dp, glass(0.16f), iconShape(icon)),
-                        contentAlignment = Alignment.Center,
-                    ) { Lbl("+${apps.size - shown.size}", size = 15.sp, color = pal.acc, weight = FontWeight.Bold) }
+                    if (apps.size > shown.size) Lbl("+${apps.size - shown.size}", Modifier.width(icon), size = 13.sp, color = pal.acc, weight = FontWeight.SemiBold, align = TextAlign.Center)
                 }
             }
         }
     }
 }
 
+/** A folder big enough to show its apps: a panel with its name on top (tap it to open), then its apps. */
 @Composable
 private fun BigFolder(st: HomeState, ui: Ui, item: HomeItem, badged: Set<String>, hold: (Offset) -> Unit) {
     val pal = LocalPal.current
     val ctx = LocalContext.current
-    Box(Modifier.fillMaxSize().frosted(st, RoundedCornerShape(26.dp), wash = 0.30f, edge = 0.22f)) {
-        Column(Modifier.fillMaxSize().padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 6.dp)) {
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .holdable(onTap = { if (!ui.editing) ui.openFolder(item.id) }, onHold = hold).padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Title(item.name.ifBlank { "Folder" }, Modifier.weight(1f, fill = false), size = 18.sp)
-                Spacer(Modifier.width(8.dp))
-                Num("${item.apps.size}", size = 13.sp, color = pal.acc)
-                Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center,
-                ) { Glyph("open_in_full", size = 15.dp) }
-            }
-            Spacer(Modifier.height(4.dp))
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val cols = (maxWidth / 68.dp).toInt().coerceAtLeast(2)
-                val rows = (maxHeight / 92.dp).toInt().coerceAtLeast(1)
-                val shown = item.apps.take(cols * rows)
-                Column(verticalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxSize()) {
-                    shown.chunked(cols).forEach { line ->
-                        Row(Modifier.fillMaxWidth()) {
-                            line.forEach { k ->
-                                val app = st.app(k)
-                                Column(
-                                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).pressScale()
-                                        .holdable(onTap = { if (!ui.editing && app != null) Actions.open(ctx, st, app) }, onHold = hold)
-                                        .padding(vertical = 4.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Box {
-                                        if (app != null) GlassIcon(app, 52.dp) else AppIcon(null, 52.dp)
-                                        if (st.dots && app?.pkg in badged) NoteBar()
-                                    }
-                                    Spacer(Modifier.height(8.dp))
-                                    Lbl(app?.label ?: "Missing", Modifier.padding(horizontal = 2.dp), size = 11.sp, align = TextAlign.Center)
+    Column(Modifier.fillMaxSize().panel(st).padding(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(14.dp)).holdable(onTap = { if (!ui.editing) ui.openFolder(item.id) }, onHold = hold).padding(horizontal = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Lbl(item.name.ifBlank { "Folder" }, Modifier.weight(1f, fill = false), size = 15.sp, weight = FontWeight.SemiBold)
+            Lbl("${item.apps.size}", Modifier.padding(start = 9.dp).weight(1f), size = 13.sp, color = pal.sub)
+            Glyph("open_in_full", size = 16.dp, color = pal.acc)
+        }
+        Spacer(Modifier.height(5.dp))
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val cols = ((maxWidth + GAP) / (68.dp + GAP)).toInt().coerceAtLeast(2)
+            val rows = ((maxHeight + GAP) / (80.dp + GAP)).toInt().coerceAtLeast(1)
+            val shown = item.apps.take(cols * rows)
+            Column(verticalArrangement = Arrangement.spacedBy(GAP)) {
+                shown.chunked(cols).forEach { line ->
+                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                        line.forEach { k ->
+                            val app = st.app(k)
+                            Column(
+                                Modifier.weight(1f).fillMaxHeight().pressScale().clip(RoundedCornerShape(OUTER))
+                                    .holdable(onTap = { if (!ui.editing && app != null) Actions.open(ctx, st, app) }, onHold = hold),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                            ) {
+                                Box {
+                                    if (app != null) PieceIcon(app, 44.dp) else AppIcon(null, 44.dp)
+                                    if (st.dots && app?.pkg in badged) NoteBar()
                                 }
+                                Spacer(Modifier.height(8.dp))
+                                Lbl(app?.label ?: "Missing", Modifier.padding(horizontal = 5.dp), size = 11.5.sp, align = TextAlign.Center)
                             }
-                            repeat(cols - line.size) { Spacer(Modifier.weight(1f)) }
                         }
+                        repeat(cols - line.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -637,7 +641,7 @@ private fun BigFolder(st: HomeState, ui: Ui, item: HomeItem, badged: Set<String>
 }
 
 /**
- * The clock (S3 · Slab + agenda): one pane of frosted glass. The time and date on the left; on the
+ * The clock as a widget: one panel. The time and date on the left; on the
  * right a little joined agenda of what's next: calendar event, alarm, weather. Anything missing drops
  * out, and with nothing to show the time has the slab to itself. No battery: the user doesn't want it.
  */
@@ -652,7 +656,7 @@ private fun ClockSlab(st: HomeState) {
     val alarm = remember(now.minute) {
         ctx.getSystemService(android.app.AlarmManager::class.java)?.nextAlarmClock?.triggerTime
     }
-    BoxWithConstraints(Modifier.fillMaxSize().frosted(st, RoundedCornerShape(30.dp), wash = 0.32f, edge = 0.24f)) {
+    BoxWithConstraints(Modifier.fillMaxSize().panel(st)) {
         val wide = maxWidth > 300.dp
         val agendaW = if (wide) 150.dp else 100.dp
         val lines = buildList {
@@ -675,7 +679,7 @@ private fun ClockSlab(st: HomeState) {
             BasicText(
                 clockText(now),
                 Modifier.clip(RoundedCornerShape(12.dp)).clickable { Actions.clock(ctx) },
-                style = TextStyle(color = pal.fg, fontSize = timeSize, fontFamily = TitleFont, fontWeight = FontWeight.Black),
+                style = TextStyle(color = pal.fg, fontSize = timeSize, fontFamily = ClockFont, fontWeight = FontWeight.Light),
                 maxLines = 1,
             )
             Lbl(
@@ -685,14 +689,12 @@ private fun ClockSlab(st: HomeState) {
             )
         }
         if (showAgenda) Column(
-            Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).width(agendaW),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            Modifier.align(Alignment.CenterEnd).padding(end = 10.dp).width(agendaW),
+            verticalArrangement = Arrangement.spacedBy(GAP),
         ) {
             lines.forEachIndexed { i, l ->
-                val t = if (i == 0) 14.dp else 5.dp
-                val b = if (i == lines.lastIndex) 14.dp else 5.dp
                 Row(
-                    Modifier.fillMaxWidth().height(30.dp).clip(corners(t, t, b, b)).background(Color.White.copy(alpha = 0.08f))
+                    Modifier.fillMaxWidth().height(30.dp).flat(stackEnds(i == 0, i == lines.lastIndex, 15.dp))
                         .clickable(onClick = l.go).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

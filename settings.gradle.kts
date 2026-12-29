@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Ninomae Home"
+rootProject.name = "Ninomae Launcher"
 include(":app")

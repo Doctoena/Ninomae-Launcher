@@ -8,6 +8,7 @@ import android.os.UserManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 
@@ -47,6 +48,41 @@ object Shortcuts {
         runCatching {
             val px = (64 * ctx.resources.displayMetrics.density).toInt()
             la(ctx).getShortcutIconDrawable(s, ctx.resources.displayMetrics.densityDpi)?.toBitmap(px, px)?.asImageBitmap()
+        }.getOrNull()
+    }
+
+    private val marks = HashMap<String, ImageBitmap?>()
+
+    /**
+     * The shortcut's symbol alone, to draw in the theme's colour: what stands out from the icon's own background.
+     * Null when there's no plain symbol in it (a contact's photo, say).
+     */
+    fun mark(ctx: Context, s: ShortcutInfo): ImageBitmap? = marks.getOrPut("${s.`package`}/${s.id}") {
+        val n = 96
+        val px = IntArray(n * n)
+        val icon = icon(ctx, s) ?: return@getOrPut null
+        runCatching {
+            android.graphics.Bitmap.createScaledBitmap(icon.asAndroidBitmap(), n, n, true).getPixels(px, 0, n, 0, 0, n, n)
+            val solid = px.filter { (it ushr 24) > 200 }
+            if (solid.isEmpty()) return@runCatching null
+            // The background is one colour covering much of it, or there is none.
+            fun bucket(c: Int) = (c shr 4) and 0x0F0F0F
+            val (back, share) = solid.groupingBy(::bucket).eachCount().maxBy { it.value }.let { it.key to it.value / solid.size.toFloat() }
+            val filled = solid.size > n * n * 0.6f
+            if (filled && share < 0.4f) return@runCatching null
+            val base = solid.first { bucket(it) == back }
+            fun far(c: Int) = maxOf(kotlin.math.abs((c shr 16 and 255) - (base shr 16 and 255)), kotlin.math.abs((c shr 8 and 255) - (base shr 8 and 255)), kotlin.math.abs((c and 255) - (base and 255)))
+            val most = solid.maxOf(::far)
+            if (filled && most < 40) return@runCatching null
+            // Only well inside the icon, so its rounded edge doesn't count as part of the symbol.
+            val c = (n - 1) / 2f
+            for (i in px.indices) {
+                val a = px[i] ushr 24
+                val inside = maxOf(kotlin.math.abs(i % n - c), kotlin.math.abs(i / n - c)) < n * 0.36f
+                val m = if (!filled) a else if (!inside) 0 else (far(px[i]) * 255 / (most * 0.7f)).toInt().coerceAtMost(255) * a / 255
+                px[i] = m shl 24
+            }
+            android.graphics.Bitmap.createBitmap(px, n, n, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
         }.getOrNull()
     }
 

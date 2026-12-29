@@ -10,11 +10,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -36,18 +34,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import java.time.format.DateTimeFormatter
 import androidx.compose.ui.unit.Dp
 /**
- * The bar that replaces Android's status bar on the home screen. Inner screen (B2a): frosted glass,
- * split where the camera is so the hole sits in the gap: pairs | player | Wi-Fi and the bell, then
- * the battery and clock after the camera; one piece if there's no camera along the top.
- * Cover screen: just the corners (Wi-Fi, the bell), around the island (Island.kt).
+ * The bar across the top of the inner screen, one strip of glass from edge to edge: your pairs, the player in the
+ * middle, then the phone's state before the camera and the time after it. Drawers hang from it.
  */
 @Composable
-fun Bar(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
+fun InnerBar(st: HomeState, ui: Ui, own: Boolean, barH: Dp, inkAlpha: () -> Float, modifier: Modifier) {
     val view = LocalView.current
     val density = LocalDensity.current
     var bar by remember { mutableStateOf(Rect.Zero) }
@@ -56,49 +51,33 @@ fun Bar(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
         val reported = (view.rootWindowInsets?.displayCutout ?: view.display?.cutout)?.boundingRects.orEmpty()
             .filter { it.width() > 0 && it.height() > 0 }
             .map { Rect(it.left.toFloat(), it.top.toFloat(), it.right.toFloat(), it.bottom.toFloat()) }
-        reported.ifEmpty { listOfNotNull(knownCamera(view.rootView.width.toFloat(), density.density, compact)) }
+        reported.ifEmpty { listOfNotNull(knownCamera(view.rootView.width.toFloat(), density.density)) }
             // Any hole the bar runs over (the inner screen's camera floats a few dp below the edge).
             .firstOrNull { bar != Rect.Zero && it.left > bar.left && it.right < bar.right && it.top < bar.bottom && it.bottom > bar.top }
     }
-    val gap = 8.dp
-    // Where the left piece stops and the right one starts, in dp from the bar's left edge.
-    val split: Pair<Dp, Dp>? = hole?.let { h ->
-        with(density) { ((h.left - bar.left).toDp() - gap) to ((h.right - bar.left).toDp() + gap) }
-    }
-    val big = 16.dp
-    val small = 8.dp
-
-    if (compact) {
-        // Cover screen: the island (drawn over the home screen, see Island.kt) holds the middle and the battery;
-        // Wi-Fi and the bell sit in the corners.
-        val pal = LocalPal.current
-        val notes by NotifService.notes.collectAsState()
-        Box(modifier.height(40.dp)) {
-            CornerDot(Modifier.align(Alignment.CenterStart), onClick = { ui.toggle(Layer.Deck) }) {
-                Glyph(if (Status.wifi) "wifi" else "wifi_off", size = 17.dp, color = if (Status.wifi) pal.fg else pal.sub)
-            }
-            CornerDot(Modifier.align(Alignment.CenterEnd), onClick = { ui.toggle(Layer.Deck) }) {
-                Glyph("notifications", size = 17.dp, fill = true)
-                if (notes.isNotEmpty()) Box(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 8.dp).size(7.dp).clip(CircleShape).background(pal.acc))
+    Row(
+        modifier.fillMaxWidth().height(barH).edgeGlass(st, fromTop = true, rim = false, r = { 0.dp })
+            .onGloballyPositioned { bar = it.boundsInRoot() }.graphicsLayer { alpha = inkAlpha() },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (!own) return@Row
+        // Everything but the time stops before the camera.
+        val before = hole?.let { with(density) { (it.left - bar.left).toDp() } - 8.dp }
+        Row((if (before != null) Modifier.width(before) else Modifier.weight(1f)).fillMaxHeight().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Pairs(st, ui)
+            Player(ui, Modifier.weight(1f).padding(horizontal = 16.dp))
+            val notes by NotifService.notes.collectAsState()
+            Row(
+                Modifier.fillMaxHeight().clip(RoundedCornerShape(12.dp)).clickable { ui.toggle(Layer.Deck) }.padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (notes.isNotEmpty()) CountChip(notes.size)
+                PhoneState(Modifier)
             }
         }
-        return
-    }
-    Row(modifier.height(40.dp).onGloballyPositioned { bar = it.boundsInRoot() }) {
-        if (split == null) {
-            Piece(st, Modifier.weight(1f), RoundedCornerShape(big)) {
-                Pairs(st, ui, false); Line(); Player(ui, Modifier.weight(1f)); Line(); Status(ui); Line(); ClockText(true)
-            }
-        } else {
-            Piece(st, Modifier.width(split.first), corners(big, small, small, big)) {
-                Pairs(st, ui, false); Line(); Player(ui, Modifier.weight(1f)); Line(); Status(ui, battery = false)
-            }
-            Spacer(Modifier.width(split.second - split.first))
-            Piece(st, Modifier.weight(1f), corners(small, big, big, small)) {
-                // The battery rides with the clock after the camera, so both pieces are about as full.
-                Spacer(Modifier.weight(1f)); BatteryChip(ui); ClockText(false); Spacer(Modifier.weight(1f))
-            }
-        }
+        if (hole != null) Spacer(Modifier.weight(1f))
+        BarClock()
+        Spacer(Modifier.width(12.dp))
     }
 }
 
@@ -106,10 +85,10 @@ fun Bar(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
  * Cameras a phone doesn't report. Samsung hides the inner screen's camera from apps (the cutout is null),
  * so it's listed here from the phone's own cutout spec: x from the screen's middle, in dp.
  */
-private fun knownCamera(widthPx: Float, density: Float, compact: Boolean): Rect? {
+private fun knownCamera(widthPx: Float, density: Float): Rect? {
     val model = android.os.Build.MODEL ?: return null
     val (dx, top, size) = when {
-        model.startsWith("SM-F966") && !compact -> Triple(190.857f, 6.857f, 26.667f) // Galaxy Z Fold 7, inner screen
+        model.startsWith("SM-F966") -> Triple(190.857f, 6.857f, 26.667f) // Galaxy Z Fold 7, inner screen
         else -> return null
     }
     val cx = widthPx / 2 + dx * density
@@ -117,143 +96,77 @@ private fun knownCamera(widthPx: Float, density: Float, compact: Boolean): Rect?
     return Rect(cx - r, top * density, cx + r, top * density + 2 * r)
 }
 
-/** A small black circle in a corner of the cover bar, the island's colour, holding one icon. */
+/** Saved pairs as joined pieces (the one that's open lit), then ＋ for a new one. */
 @Composable
-private fun CornerDot(modifier: Modifier, onClick: () -> Unit, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
-    Box(modifier.size(36.dp).clip(CircleShape).background(IslandBlack).clickable(onClick = onClick), contentAlignment = Alignment.Center, content = content)
-}
-
-@Composable
-private fun Piece(st: HomeState, modifier: Modifier, shape: Shape, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
-    Row(
-        modifier.fillMaxHeight().frosted(st, shape, wash = 0.32f, edge = 0.2f).padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        content = content,
-    )
-}
-
-@Composable
-private fun Line() = Box(Modifier.padding(horizontal = 8.dp).size(1.dp, 20.dp).background(Color.White.copy(alpha = 0.18f)))
-
-/** Saved pairs as chips (the one that's open in rose), then ＋ for a new one. */
-@Composable
-private fun Pairs(st: HomeState, ui: Ui, compact: Boolean) {
+private fun Pairs(st: HomeState, ui: Ui) {
     val pal = LocalPal.current
     val ctx = LocalContext.current
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        st.pairs.take(if (compact) 2 else 4).forEach { p ->
+    Row(horizontalArrangement = Arrangement.spacedBy(GAP), verticalAlignment = Alignment.CenterVertically) {
+        val pairs = st.pairs.take(4)
+        pairs.forEachIndexed { i, p ->
             var rect by remember { mutableStateOf(Rect.Zero) }
-            val active = st.activePair == p.id
             Row(
-                Modifier
-                    .height(28.dp)
-                    .onGloballyPositioned { rect = it.boundsInRoot() }
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (active) pal.acc else Color.White.copy(alpha = 0.10f))
+                Modifier.height(30.dp).onGloballyPositioned { rect = it.boundsInRoot() }
+                    .flat(rowEnds(i == 0, false, 14.dp), if (st.activePair == p.id) Tone.Lit else Tone.Plain)
                     .press(onLong = { ui.showPairMenu(p, rect, above = false) }) { Actions.openPair(ctx, st, p) }
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                AppIcon(st.app(p.left), 15.dp)
-                AppIcon(st.app(p.right), 15.dp)
-                if (!compact) {
-                    Spacer(Modifier.width(3.dp))
-                    Lbl(p.name, Modifier.widthIn(max = 90.dp), size = 13.sp, weight = FontWeight.SemiBold, color = if (active) pal.ink else pal.fg)
-                }
+                listOf(p.left, p.right).forEach { k -> st.app(k)?.let { PieceIcon(it, 17.dp) } }
             }
         }
         Row(
-            Modifier.height(28.dp).clip(RoundedCornerShape(10.dp)).clickable { ui.newPair() }.padding(horizontal = 6.dp),
+            Modifier.height(30.dp).flat(rowEnds(pairs.isEmpty(), true, 14.dp)).clickable { ui.newPair() }.padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Glyph("add", size = 18.dp, color = pal.sub)
-            if (st.pairs.isEmpty() && !compact) {
-                Spacer(Modifier.width(4.dp))
-                Lbl("New pair", size = 13.sp, color = pal.sub)
+            Glyph("add", size = 17.dp)
+            if (pairs.isEmpty()) {
+                Spacer(Modifier.width(5.dp))
+                Lbl("New pair", size = 13.sp)
             }
         }
     }
 }
 
-/** What's playing: cover, title · artist, and a rose pause. Tap it for the deck. Empty space when nothing plays. */
+/** What's playing: a round cover, title and artist, and pause. Tap it for the controls. Empty space when nothing plays. */
 @Composable
 private fun Player(ui: Ui, modifier: Modifier) {
     val media by Media.now.collectAsState()
     val pal = LocalPal.current
-    val m = media
-    // Centred in the space between the pairs and the status, the pause right after the name.
     Row(
-        modifier.fillMaxHeight().clickable(enabled = m != null) { ui.toggle(Layer.Deck) },
+        modifier.fillMaxHeight().clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, enabled = media != null) { ui.toggle(Layer.Deck) },
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (m == null) return@Row
-        Cover(m.art, 26.dp)
-        Spacer(Modifier.width(8.dp))
-        Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically) {
-            Lbl(m.title, Modifier.weight(1f, fill = false), size = 13.sp, weight = FontWeight.SemiBold)
-            if (m.artist.isNotBlank()) Lbl("  ·  ${m.artist}", Modifier.weight(1f, fill = false), size = 13.sp, color = pal.sub)
+        val m = media ?: return@Row
+        Cover(m.art, 26.dp, Modifier.clip(CircleShape))
+        Spacer(Modifier.width(9.dp))
+        Lbl(m.title, Modifier.weight(1f, fill = false), size = 13.5.sp, weight = FontWeight.SemiBold)
+        if (m.artist.isNotBlank()) {
+            Spacer(Modifier.width(8.dp))
+            Lbl(m.artist, Modifier.weight(1f, fill = false), size = 12.5.sp, color = pal.sub)
         }
-        Spacer(Modifier.width(10.dp))
-        Box(
-            Modifier.size(28.dp, 26.dp).clip(RoundedCornerShape(9.dp)).background(pal.acc).clickable { Media.toggle() },
-            contentAlignment = Alignment.Center,
-        ) { Glyph(if (m.playing) "pause" else "play_arrow", size = 17.dp, color = pal.ink, fill = true) }
-    }
-}
-
-/** Wi-Fi, Silent when on, the battery, and the bell (a rose dot when there's something). Tap for the deck. */
-@Composable
-private fun Status(ui: Ui, battery: Boolean = true) {
-    val pal = LocalPal.current
-    val notes by NotifService.notes.collectAsState()
-    Row(
-        Modifier.fillMaxHeight().clip(RoundedCornerShape(10.dp)).clickable { ui.toggle(Layer.Deck) }.padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Glyph(if (Status.wifi) "wifi" else "wifi_off", size = 18.dp, color = if (Status.wifi) pal.fg else pal.sub)
-        if (Status.dnd) Glyph("do_not_disturb_on", size = 17.dp, color = pal.acc, fill = true)
-        if (battery) {
-            Battery()
-            Num("${Status.battery}", size = 13.sp)
-        }
-        Spacer(Modifier.width(4.dp))
-        Box {
-            Glyph("notifications", size = 19.dp, fill = notes.isNotEmpty())
-            if (notes.isNotEmpty()) Box(Modifier.align(Alignment.TopEnd).offset(2.dp, (-1).dp).size(7.dp).clip(CircleShape).background(pal.acc))
+        Spacer(Modifier.width(9.dp))
+        Box(Modifier.size(28.dp).clip(CircleShape).clickable { Media.toggle() }, contentAlignment = Alignment.Center) {
+            Glyph(if (m.playing) "pause" else "play_arrow", size = 19.dp, color = pal.acc, fill = true)
         }
     }
 }
 
+/** The time, then the day. */
 @Composable
-private fun BatteryChip(ui: Ui) {
-    Row(
-        Modifier.fillMaxHeight().clip(RoundedCornerShape(10.dp)).clickable { ui.toggle(Layer.Deck) }.padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Battery()
-        Num("${Status.battery}", size = 13.sp)
-    }
-}
-
-/** The time in bold, and (with [date]) the day after it, "Wed 18" when [short]. Tap for Clock. */
-@Composable
-private fun ClockText(date: Boolean, short: Boolean = false) {
+private fun BarClock() {
     val pal = LocalPal.current
     val ctx = LocalContext.current
     val now = rememberNow()
     Row(
-        Modifier.fillMaxHeight().clip(RoundedCornerShape(10.dp)).clickable { Actions.clock(ctx) }.padding(horizontal = 6.dp),
+        Modifier.fillMaxHeight().clip(RoundedCornerShape(12.dp)).clickable { Actions.clock(ctx) }.padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Title(clockText(now), size = 16.sp)
-        if (date) {
-            Spacer(Modifier.width(8.dp))
-            Lbl(now.format(DateTimeFormatter.ofPattern(if (short) "EEE d" else "EEE d MMM")), size = 12.5.sp, color = pal.sub, weight = FontWeight.Medium)
-        }
+        Lbl(clockText(now), size = 15.sp, weight = FontWeight.SemiBold)
+        Spacer(Modifier.width(8.dp))
+        Lbl(now.format(DateTimeFormatter.ofPattern("EEE d MMM")), size = 12.5.sp, color = pal.sub)
     }
 }
 

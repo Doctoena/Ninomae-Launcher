@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Home restored", Toast.LENGTH_SHORT).show()
             recreate()
         } else {
-            Toast.makeText(this, "That isn't a Ninomae Home backup", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "That isn't a Ninomae Launcher backup", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
         st.load()
         AppWidgets.init(this)
         ui.askPermissions = { permissions.launch(it) }
-        ui.backup = { saveBackup.launch("ninomae-home-${java.time.LocalDate.now()}.json") }
+        ui.backup = { saveBackup.launch("ninomae-launcher-${java.time.LocalDate.now()}.json") }
         ui.pickWallpaper = { pickWallpaper.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
         ui.restore = { openBackup.launch(arrayOf("application/json", "text/plain", "*/*")) }
         setContent {
@@ -103,6 +103,7 @@ class MainActivity : ComponentActivity() {
         if (ui.layer == Layer.None && !ui.editing) ui.jumpToPage = 0
         ui.close()
         ui.editing = false
+        ui.feedDone()
     }
 
     override fun onStart() {

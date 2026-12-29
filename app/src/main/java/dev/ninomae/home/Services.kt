@@ -72,7 +72,11 @@ data class Note(
     val icon: ImageBitmap?,
     val intent: PendingIntent?,
     val actions: List<Pair<String, PendingIntent>>,
+    val reply: Reply? = null,
 )
+
+/** A notification you can answer from here: what its button says, and what the answer is sent with. */
+class Reply(val title: String, val intent: PendingIntent, val inputs: Array<android.app.RemoteInput>)
 
 data class MediaNow(
     val title: String,
@@ -110,6 +114,14 @@ class NotifService : NotificationListenerService() {
         fun clearAll() {
             instance?.cancelAllNotifications()
         }
+
+        /** Answer a message with [text]. False if the app no longer takes it. */
+        fun answer(ctx: Context, r: Reply, text: String): Boolean = runCatching {
+            val fill = Intent()
+            val results = android.os.Bundle().apply { r.inputs.filter { it.allowFreeFormInput }.forEach { putCharSequence(it.resultKey, text) } }
+            android.app.RemoteInput.addResultsToIntent(r.inputs, fill, results)
+            r.intent.send(ctx, 0, fill)
+        }.isSuccess
 
         fun sendPending(ctx: Context, p: PendingIntent) {
             runCatching {
@@ -176,6 +188,8 @@ class NotifService : NotificationListenerService() {
                     actions = n.actions.orEmpty()
                         .filter { it.remoteInputs.isNullOrEmpty() && it.actionIntent != null && !it.title.isNullOrBlank() }
                         .map { it.title.toString() to it.actionIntent },
+                    reply = n.actions.orEmpty().firstOrNull { a -> a.actionIntent != null && a.remoteInputs.orEmpty().any { it.allowFreeFormInput } }
+                        ?.let { Reply(it.title?.toString()?.ifBlank { null } ?: "Reply", it.actionIntent, it.remoteInputs) },
                 )
             }
             .sortedByDescending { it.time }
@@ -301,6 +315,12 @@ object Media {
     fun toggle() {
         val m = now.value ?: return
         if (m.playing) m.controller.transportControls.pause() else m.controller.transportControls.play()
+    }
+
+    /** Nothing is open: asks Android to play, which the last app that did answers. */
+    fun resume(ctx: Context) {
+        val am = ctx.getSystemService(android.media.AudioManager::class.java)
+        for (a in intArrayOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP)) am.dispatchMediaKeyEvent(android.view.KeyEvent(a, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
     }
 
     fun next() = now.value?.controller?.transportControls?.skipToNext()

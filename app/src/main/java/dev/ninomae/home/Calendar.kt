@@ -10,7 +10,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,7 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,7 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -47,9 +48,9 @@ import java.time.temporal.WeekFields
 import java.util.Date
 import java.util.Locale
 
-/* The calendar widget (K1a · Calm): a month on glass, with your next events joined under it as rows. */
+/* The calendar widget: a month on glass, with your next events joined under it as rows. */
 
-private data class CalEvent(val id: Long, val title: String, val day: LocalDate, val time: String)
+private data class CalEvent(val id: Long, val title: String, val day: LocalDate, val time: String, val begin: Long = 0, val allDay: Boolean = false)
 
 private object CalData {
     private val cols = arrayOf(
@@ -96,7 +97,7 @@ private object CalData {
                 if (allDay) { if (day < today) continue } else if (c.getLong(3) < now) continue
                 // All-day events sort to the start of their day.
                 val key = if (allDay) day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() else begin
-                all += key to CalEvent(c.getLong(0), title, day, if (allDay) "All day" else fmt.format(Date(begin)))
+                all += key to CalEvent(c.getLong(0), title, day, if (allDay) "All day" else fmt.format(Date(begin)), begin, allDay)
             }
         }
         all.sortedBy { it.first }.map { it.second }.take(n)
@@ -121,17 +122,12 @@ private fun newEvent(ctx: Context) = runCatching {
     ctx.startActivity(Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }.onFailure { Actions.calendar(ctx) }
 
-private val Big = 26.dp
-private val Small = 6.dp
 private const val CELL = 34
 private const val ROW = 44
 
-/**
- * [fit] = true on the home grid: the month keeps its size and as many event rows as fit go under it.
- * Otherwise (the widgets page) it shows up to three rows and takes the height it needs.
- */
+/** On the home grid: the month keeps its size and as many event rows as fit go under it. */
 @Composable
-fun CalendarWidget(st: HomeState, ui: Ui, modifier: Modifier, fit: Boolean, hideNext: Boolean = false) {
+fun CalendarWidget(st: HomeState, ui: Ui, modifier: Modifier) {
     val pal = LocalPal.current
     val ctx = LocalContext.current
     val now = rememberNow()
@@ -145,21 +141,15 @@ fun CalendarWidget(st: HomeState, ui: Ui, modifier: Modifier, fit: Boolean, hide
     // The list is this week and next week only (weeks start on the locale's first day).
     val first = WeekFields.of(Locale.getDefault()).firstDayOfWeek
     val weekStart = today.minusDays(((today.dayOfWeek.value - first.value + 7) % 7).toLong())
-    val upcoming by produceState(emptyList<CalEvent>(), allowed, stamp, now.hour, today) {
+    val events by produceState(emptyList<CalEvent>(), allowed, stamp, now.hour, today) {
         value = if (allowed) withContext(Dispatchers.IO) { CalData.upcoming(ctx, weekStart.plusDays(14), 6) } else emptyList()
-    }
-    // On the widgets page the rose line above already shows the next event, so the list skips it there.
-    val shownAbove = if (hideNext) Glance.today.firstOrNull() else null
-    val events = remember(upcoming, shownAbove, today) {
-        val i = shownAbove?.let { n -> upcoming.indexOfFirst { it.day == today && it.title == n.title } } ?: -1
-        if (i < 0) upcoming else upcoming.filterIndexed { j, _ -> j != i }
     }
     val lead = (shown.atDay(1).dayOfWeek.value - first.value + 7) % 7
     val weeks = (lead + shown.lengthOfMonth() + 6) / 7
-    val monthH = 16 + 30 + 16 + 16 + weeks * CELL + 10
+    val monthH = 8 + 36 + 8 + 16 + 4 + weeks * CELL + 8
 
     BoxWithConstraints(modifier) {
-        val room = if (fit) ((maxHeight.value - monthH - 4) / (ROW + 4)).toInt().coerceIn(0, 6) else 3
+        val room = ((maxHeight.value - monthH - 5) / (ROW + 3)).toInt().coerceIn(0, 6)
         // null = the "allow" row, an empty list = nothing coming up, else the events.
         val rows: List<CalEvent?> = when {
             !allowed -> listOf(null)
@@ -167,56 +157,38 @@ fun CalendarWidget(st: HomeState, ui: Ui, modifier: Modifier, fit: Boolean, hide
             else -> events
         }.take(room)
 
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val monthShape = if (rows.isEmpty()) RoundedCornerShape(Big) else corners(Big, Big, Small, Small)
-            Column(Modifier.fillMaxWidth().frosted(st, monthShape, wash = 0.32f, edge = 0.2f).padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 10.dp)) {
-                // Header: the month (tap to come back to this one), then ‹ when looking ahead, ›, and ＋.
-                Row(Modifier.padding(start = 8.dp, end = 4.dp).height(30.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val title = if (shown.year == today.year) shown.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault())
-                    else shown.format(DateTimeFormatter.ofPattern("LLLL yyyy"))
-                    Lbl(title, Modifier.weight(1f).clickable { shown = YearMonth.from(today) }, size = 20.sp, weight = FontWeight.Black, family = TitleFont)
-                    if (shown != YearMonth.from(today)) { GlassSquare("chevron_left", false, glyphSize = 20.dp) { shown = shown.minusMonths(1) }; Spacer(Modifier.width(6.dp)) }
-                    GlassSquare("chevron_right", false, glyphSize = 20.dp) { shown = shown.plusMonths(1) }
-                    Spacer(Modifier.width(6.dp))
-                    GlassSquare("add", true, glyphSize = 18.dp) { newEvent(ctx) }
+        Column(Modifier.fillMaxWidth().panel(st).padding(8.dp)) {
+            // The month (tap to come back to this one), then ‹ when looking ahead, ›, and ＋.
+            Row(Modifier.height(36.dp).padding(start = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                val title = if (shown.year == today.year) shown.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault())
+                else shown.format(DateTimeFormatter.ofPattern("LLLL yyyy"))
+                Lbl(title, Modifier.weight(1f).clickable { shown = YearMonth.from(today) }, size = 17.sp, weight = FontWeight.SemiBold)
+                if (shown != YearMonth.from(today)) GlassButton("chevron_left", 34.dp) { shown = shown.minusMonths(1) }
+                GlassButton("chevron_right", 34.dp) { shown = shown.plusMonths(1) }
+                Box(Modifier.size(34.dp).clip(CircleShape).background(pal.acc).clickable { newEvent(ctx) }, contentAlignment = Alignment.Center) { Glyph("add", size = 19.dp, color = pal.ink) }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth().height(16.dp)) {
+                repeat(7) { i ->
+                    Lbl(first.plus(i.toLong()).getDisplayName(TextStyle.NARROW, Locale.getDefault()), Modifier.weight(1f), size = 11.sp,
+                        color = pal.sub.copy(alpha = 0.8f), weight = FontWeight.SemiBold, align = androidx.compose.ui.text.style.TextAlign.Center)
                 }
-                Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth()) {
-                    repeat(7) { i ->
-                        Lbl(first.plus(i.toLong()).getDisplayName(TextStyle.NARROW, Locale.getDefault()), Modifier.weight(1f), size = 10.5.sp,
-                            color = pal.sub.copy(alpha = 0.8f), weight = FontWeight.SemiBold, align = androidx.compose.ui.text.style.TextAlign.Center)
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                repeat(weeks) { w ->
-                    Row(Modifier.fillMaxWidth().height(CELL.dp)) {
-                        repeat(7) { c ->
-                            val d = w * 7 + c - lead + 1
-                            Box(Modifier.weight(1f).height(CELL.dp), contentAlignment = Alignment.Center) {
-                                if (d in 1..shown.lengthOfMonth()) {
-                                    val date = shown.atDay(d)
-                                    val isToday = date == today
-                                    val past = date < today
-                                    Box(
-                                        Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).then(if (isToday) Modifier.background(pal.acc) else Modifier)
-                                            .clickable { openDay(ctx, date) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Num("$d", size = 13.sp, color = when { isToday -> pal.ink; past -> pal.sub.copy(alpha = 0.55f); else -> pal.fg })
-                                    }
-                                    if (!isToday && d in busy) Box(
-                                        Modifier.align(Alignment.BottomCenter).padding(bottom = 1.dp).size(4.dp).clip(RoundedCornerShape(2.dp))
-                                            .background(if (past) pal.sub.copy(alpha = 0.5f) else pal.acc),
-                                    )
-                                }
-                            }
+            }
+            Spacer(Modifier.height(4.dp))
+            repeat(weeks) { w ->
+                Row(Modifier.fillMaxWidth().height(CELL.dp)) {
+                    repeat(7) { c ->
+                        val d = w * 7 + c - lead + 1
+                        Box(Modifier.weight(1f).height(CELL.dp), contentAlignment = Alignment.Center) {
+                            if (d in 1..shown.lengthOfMonth()) Day(shown.atDay(d), today, d in busy)
                         }
                     }
                 }
             }
+            if (rows.isNotEmpty()) Spacer(Modifier.height(8.dp))
             rows.forEachIndexed { i, e ->
-                val b: Dp = if (i == rows.lastIndex) Big else Small
-                val m = Modifier.fillMaxWidth().height(ROW.dp).frosted(st, corners(Small, Small, b, b), wash = 0.32f, edge = 0.2f)
+                if (i > 0) Spacer(Modifier.height(GAP))
+                val m = Modifier.fillMaxWidth().height(ROW.dp).flat(stackEnds(i == 0, i == rows.lastIndex), if (e != null && e.id >= 0 && e.day == today) Tone.Lit else Tone.Plain)
                 when {
                     e == null -> Row(m.clickable { ui.askPermissions(arrayOf(Manifest.permission.READ_CALENDAR)) }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Glyph("event", size = 16.dp, color = pal.acc)
@@ -236,6 +208,116 @@ fun CalendarWidget(st: HomeState, ui: Ui, modifier: Modifier, fit: Boolean, hide
                         Spacer(Modifier.width(8.dp))
                         Lbl(e.time, size = 12.5.sp, color = pal.sub)
                     }
+                }
+            }
+        }
+    }
+}
+
+/** A day's number, today's on a solid disc, with a dot under it when something is on. Tap it for the calendar. */
+@Composable
+private fun BoxScope.Day(date: LocalDate, today: LocalDate, busy: Boolean) {
+    val pal = LocalPal.current
+    val ctx = LocalContext.current
+    val isToday = date == today
+    val past = date < today
+    Box(
+        Modifier.align(Alignment.Center).size(32.dp).clip(CircleShape).then(if (isToday) Modifier.background(pal.acc) else Modifier).clickable { openDay(ctx, date) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Lbl("${date.dayOfMonth}", size = 14.sp, color = when { isToday -> pal.ink; past -> pal.sub.copy(alpha = 0.55f); else -> pal.fg }, weight = if (isToday) FontWeight.SemiBold else FontWeight.Medium)
+    }
+    if (!isToday && busy) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 1.dp).size(4.dp).clip(CircleShape).background(if (past) pal.sub.copy(alpha = 0.5f) else pal.acc))
+}
+
+private val firstDay get() = WeekFields.of(Locale.getDefault()).firstDayOfWeek
+
+/** The widgets page's calendar: this week in a line, or a whole month. */
+@Composable
+fun CalendarPiece(month: Boolean, modifier: Modifier) {
+    val pal = LocalPal.current
+    val ctx = LocalContext.current
+    val today = rememberNow().toLocalDate()
+    val allowed = Glance.has(ctx, Manifest.permission.READ_CALENDAR)
+    var shown by remember { mutableStateOf(YearMonth.from(today)) }
+    val weekStart = today.minusDays(((today.dayOfWeek.value - firstDay.value + 7) % 7).toLong())
+    val from = if (month) shown.atDay(1).let { it.minusDays(((it.dayOfWeek.value - firstDay.value + 7) % 7).toLong()) } else weekStart
+    val weeks = if (month) ((java.time.temporal.ChronoUnit.DAYS.between(from, shown.atEndOfMonth()) + 7) / 7).toInt() else 1
+    val busy by produceState(emptySet<LocalDate>(), from, weeks, allowed, Glance.stamp) {
+        value = if (!allowed) emptySet() else withContext(Dispatchers.IO) {
+            setOf(YearMonth.from(from), shown, YearMonth.from(from.plusDays(weeks * 7L - 1))).flatMap { ym -> CalData.busyDays(ctx, ym).map { ym.atDay(it) } }.toSet()
+        }
+    }
+    Column(modifier.padding(start = 12.dp, end = 12.dp, top = if (month) 12.dp else 18.dp, bottom = 12.dp)) {
+        if (month) Row(Modifier.height(40.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Lbl(shown.format(DateTimeFormatter.ofPattern(if (shown.year == today.year) "LLLL" else "LLLL yyyy")), Modifier.weight(1f).clickable(interactionSource = null, indication = null) { shown = YearMonth.from(today) }, size = 17.sp, weight = FontWeight.SemiBold)
+            listOf(Triple("chevron_left", pal.sub) { shown = shown.minusMonths(1) }, Triple("chevron_right", pal.sub) { shown = shown.plusMonths(1) }, Triple("add", pal.acc) { newEvent(ctx); Unit }).forEach { (g, c, go) ->
+                Box(Modifier.size(40.dp).clip(CircleShape).clickable { go() }, contentAlignment = Alignment.Center) { Glyph(g, size = 23.dp, color = c) }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            repeat(7) { i ->
+                Lbl(firstDay.plus(i.toLong()).getDisplayName(TextStyle.NARROW, Locale.getDefault()), Modifier.weight(1f), size = 12.sp, color = pal.sub, weight = FontWeight.SemiBold, align = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+        }
+        repeat(weeks) { w ->
+            Row(Modifier.fillMaxWidth().height(if (month) 38.dp else 44.dp)) {
+                repeat(7) { c ->
+                    val date = from.plusDays(w * 7L + c)
+                    Box(Modifier.weight(1f).fillMaxHeight()) { if (!month || YearMonth.from(date) == shown) Day(date, today, date in busy) }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The next thing in your calendar, large, with how long until then. Under it, what's on all day today and what comes after.
+ * Half as wide it's just the event.
+ */
+@Composable
+fun NextPieces(st: HomeState, ui: Ui, half: Boolean, modifier: Modifier) {
+    val pal = LocalPal.current
+    val ctx = LocalContext.current
+    val now = rememberNow()
+    val today = now.toLocalDate()
+    val allowed = Glance.has(ctx, Manifest.permission.READ_CALENDAR)
+    val list by produceState<List<CalEvent>?>(null, allowed, Glance.stamp, now.minute) {
+        value = if (allowed) withContext(Dispatchers.IO) { CalData.upcoming(ctx, today.plusDays(14), 8) } else emptyList()
+    }
+    // Something at a time, today or tomorrow, goes before what's on all day.
+    val next = list?.let { l -> l.firstOrNull { !it.allDay && it.day <= today.plusDays(1) } ?: l.firstOrNull() }
+    fun day(d: LocalDate) = when (d) {
+        today -> "Today"
+        today.plusDays(1) -> "Tomorrow"
+        else -> d.format(DateTimeFormatter.ofPattern(if (half) "EEE d" else "EEEE d"))
+    }
+    val title = when { list == null -> ""; !allowed -> "Show your events"; next == null -> "Nothing coming up"; else -> next.title }
+    val sub = when { list == null -> ""; !allowed -> "Tap to allow the calendar"; next == null -> "This week or next"; next.allDay -> day(next.day) + ", all day"; else -> day(next.day) + ", " + next.time }
+    Column(
+        modifier.clickable { if (!allowed) ui.askPermissions(arrayOf(Manifest.permission.READ_CALENDAR)) else if (next != null) openEvent(ctx, next.id) else newEvent(ctx) }
+            .padding(horizontal = if (half) 22.dp else 24.dp, vertical = 18.dp),
+    ) {
+        Lbl("Next", size = if (half) 13.sp else 14.sp, color = pal.acc, weight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().then(if (half) Modifier.weight(1f) else Modifier.padding(top = 3.dp)), verticalAlignment = Alignment.CenterVertically) {
+            Lbl(title, Modifier.weight(1f), size = if (half) 20.sp else 25.sp, weight = FontWeight.SemiBold)
+            if (!half && next != null && !next.allDay) {
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.height(34.dp).flat(CircleShape, Tone.Lit).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) { Lbl(until(now, at(next.begin)), size = 14.sp, weight = FontWeight.SemiBold) }
+            }
+        }
+        Lbl(sub, size = if (half) 13.sp else 14.sp, color = pal.sub)
+        if (!half && next != null) {
+            val rest = list.orEmpty() - next
+            val lines = listOf(
+                "Today" to rest.filter { it.allDay && it.day == today },
+                "Then" to rest.filter { !(it.allDay && it.day == today) }.take(2),
+            ).filter { it.second.isNotEmpty() }
+            if (lines.isNotEmpty()) Box(Modifier.padding(top = 14.dp, bottom = 10.dp).fillMaxWidth().height(1.dp).background(pal.fg.copy(alpha = 0.12f)))
+            lines.forEach { (word, events) ->
+                Row(Modifier.height(26.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Lbl(word, Modifier.width(54.dp), size = 14.sp, color = pal.sub)
+                    Lbl(events.joinToString(", ") { it.title }, Modifier.weight(1f), size = 15.sp, weight = FontWeight.Medium)
                 }
             }
         }

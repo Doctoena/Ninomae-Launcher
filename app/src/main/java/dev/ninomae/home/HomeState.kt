@@ -50,8 +50,6 @@ data class AppEntry(
     /** The app's monochrome layer, for themed icons. */
     val mono: ImageBitmap? = null,
     val installed: Long = 0,
-    /** Android's category for the app (ApplicationInfo.CATEGORY_*), for the drawer's groups. */
-    val category: Int = -1,
 )
 
 data class AppPair(val id: String, val name: String, val left: String, val right: String)
@@ -120,10 +118,10 @@ class HomeState private constructor(private val ctx: Context) {
         wallSeed = w.seed
         glassStale = false
         glassNote = false
-        prefs.edit().putInt("wallSeed", w.seed).putInt("wallId", w.id).putBoolean("glassStale", false).putBoolean("glassNote", false).apply()
+        prefs.edit().putInt("wallSeed", w.seed).remove("wallId0").remove("wallId1").putInt(wallIdKey(), w.id).putBoolean("glassStale", false).putBoolean("glassNote", false).apply()
     }
 
-    /** The wallpaper was changed outside Ninomae, so the glass went plain (G1b): Look keeps a dot until it's picked here. */
+    /** The wallpaper was changed outside Ninomae, so the glass went plain: Look keeps a dot until it's picked here. */
     var glassStale by mutableStateOf(prefs.getBoolean("glassStale", false))
         private set
     /** The one-time note above the dock about it. */
@@ -132,14 +130,17 @@ class HomeState private constructor(private val ctx: Context) {
 
     fun dismissGlassNote() { glassNote = false; prefs.edit().putBoolean("glassNote", false).apply() }
 
+    /** A foldable has a wallpaper, and so an id, for each screen (0 inner, 1 cover). */
+    private fun wallIdKey() = if (ctx.resources.configuration.smallestScreenWidthDp < 600) "wallId1" else "wallId0"
+
     /** On resume: has another app (Samsung's wallpaper picker, say) set a new wallpaper since ours? */
     fun checkWallpaper() {
         if (glass == null && wallPreview == null) return
         val id = Glass.currentId(ctx)
         if (id < 0) return
-        val known = prefs.getInt("wallId", -1)
+        val known = prefs.getInt(wallIdKey(), -1)
         // Wallpapers set before ids were kept: take the current one as ours.
-        if (known == -1) { android.util.Log.i("Ninomae", "wallpaper id $id kept as ours"); prefs.edit().putInt("wallId", id).apply(); return }
+        if (known == -1) { android.util.Log.i("Ninomae", "wallpaper id $id kept as ours"); prefs.edit().putInt(wallIdKey(), id).apply(); return }
         if (id == known) return
         android.util.Log.i("Ninomae", "wallpaper changed outside Ninomae ($known -> $id): glass goes plain")
         Glass.forget(ctx)
@@ -147,7 +148,7 @@ class HomeState private constructor(private val ctx: Context) {
         wallPreview = null
         glassStale = true
         glassNote = true
-        prefs.edit().putInt("wallId", id).putBoolean("glassStale", true).putBoolean("glassNote", true).apply()
+        prefs.edit().putInt(wallIdKey(), id).putBoolean("glassStale", true).putBoolean("glassNote", true).apply()
     }
     var dockRecentsOn by mutableStateOf(prefs.getBoolean("dockRecents", true))
         private set
@@ -159,7 +160,7 @@ class HomeState private constructor(private val ctx: Context) {
         private set
     var doubleTapLock by mutableStateOf(prefs.getBoolean("doubleTapLock", true))
         private set
-    /** The edge sidebar (V2a): slide up along an edge of the home screen for its own list of apps. */
+    /** The edge sidebar: slide up along an edge of the home screen for its own list of apps. */
     var edgeOn by mutableStateOf(prefs.getBoolean("edgeOn", true))
         private set
     /** Which edge: true right, false left. */
@@ -211,7 +212,7 @@ class HomeState private constructor(private val ctx: Context) {
         private set
     var searchFiles by mutableStateOf(prefs.getBoolean("searchFiles", true))
         private set
-    /** Your own drawer tags (T1): an app can have several; they sit in the drawer's rail. */
+    /** Your own drawer tags: an app can have several, and they're the drawer's tabs. */
     var tags by mutableStateOf(loadTags(prefs))
         private set
     fun saveTags(list: List<DrawerTag>) { tags = list; prefs.edit().putString("drawerTags", tagsToJson(list)).apply() }
@@ -235,6 +236,14 @@ class HomeState private constructor(private val ctx: Context) {
         private set
     var barInner by mutableStateOf(prefs.getBoolean("barInner", true))
         private set
+    /** The clock drawer hanging from the cover screen's bar: the time, the weather and what's next. */
+    var clockDrawer by mutableStateOf(prefs.getBoolean("clockDrawer", true))
+        private set
+    fun updateClockDrawer(v: Boolean) {
+        clockDrawer = v
+        prefs.edit().putBoolean("clockDrawer", v).apply()
+        clearClockRows()
+    }
     /** Which screen was last showing, for things added from outside (shortcuts from other apps). */
     var lastScreen = 0
 
@@ -259,6 +268,13 @@ class HomeState private constructor(private val ctx: Context) {
     private val rendered = java.util.concurrent.ConcurrentHashMap<String, Rendered>()
 
     init {
+        // Once, when the drawers arrive: the bar and the clock are one shape on the cover, so the bar is ours there.
+        // Swiping down keeps doing what it did, and the layout from before is kept in case it's wanted back.
+        if (!prefs.getBoolean("edgeDrawers", false)) {
+            barCover = true
+            prefs.edit().putBoolean("edgeDrawers", true).putInt("swipeDownCover", swipeDown).putBoolean("barCover", true)
+                .putString("homeItemsBefore", prefs.getString("homeItems", null)).apply()
+        }
         GridSize.innerCols = prefs.getInt("innerCols", 8)
         GridSize.innerRows = prefs.getInt("innerRows", 5)
         GridSize.coverCols = prefs.getInt("coverCols", 4)
@@ -319,6 +335,7 @@ class HomeState private constructor(private val ctx: Context) {
             if (widgetCheck) { widgetCheck = false; forgetDeadWidgets() }
             firstRunDefaults()
             homeDefaults()
+            clearClockRows()
         }
     }
 
@@ -357,7 +374,6 @@ class HomeState private constructor(private val ctx: Context) {
             isGame = info.applicationInfo.category == ApplicationInfo.CATEGORY_GAME,
             mono = r.mono,
             installed = r.installed,
-            category = info.applicationInfo.category,
         )
     }
 

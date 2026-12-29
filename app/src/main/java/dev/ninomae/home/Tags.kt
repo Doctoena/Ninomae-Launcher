@@ -1,16 +1,19 @@
 package dev.ninomae.home
 
 import android.content.SharedPreferences
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
@@ -57,140 +60,89 @@ fun HomeState.toggleTag(id: String, app: String) = saveTags(
 
 // ---------------------------------------------------------------- panels
 
-/** Hold an app → Tags: its tags as chips to tick, and a field to make a new one with it in. */
-@androidx.compose.runtime.Composable
-fun TagsPanel(st: HomeState, ui: Ui, modifier: androidx.compose.ui.Modifier) {
+/** Hold an app → Tags: its tags to tick, and a field to make a new one with it in. */
+@Composable
+fun TagsPanel(st: HomeState, ui: Ui, modifier: Modifier) {
     val pal = LocalPal.current
     val app = st.app(ui.tagApp) ?: return
-    var name by androidx.compose.runtime.remember(ui.openCount) { androidx.compose.runtime.mutableStateOf("") }
-    val big = 22.dp
-    val j = Rad.joined
-    androidx.compose.foundation.layout.Column(modifier, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
-        PanelHead(st, corners(big, big, j, j)) {
-            GlassIcon(app, 36.dp)
-            androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.width(12.dp))
-            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.weight(1f)) {
-                Title("Tags", size = 16.sp)
-                Lbl("${app.label} shows under each one in the drawer", size = 12.sp, color = pal.sub, maxLines = 2)
+    var name by remember(ui.openCount) { mutableStateOf("") }
+    fun add() { if (name.isNotBlank()) { st.newTag(name.trim(), apps = listOf(app.key)); name = "" } }
+    Column(modifier.panel(st).holdTaps().padding(8.dp), verticalArrangement = Arrangement.spacedBy(GAP)) {
+        PanelHead("Tags", "${app.label} shows under each one in the drawer") { PieceIcon(app, 34.dp) }
+        // Two across, the last one on its own if there's one left over.
+        st.tags.chunked(2).forEach { line ->
+            Row(Modifier.fillMaxWidth().height(46.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                line.forEach { t ->
+                    val on = app.key in t.apps
+                    Row(
+                        Modifier.weight(1f).fillMaxHeight().flat(RoundedCornerShape(INNER), if (on) Tone.Lit else Tone.Plain).clickable { st.toggleTag(t.id, app.key) }.padding(horizontal = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Glyph(t.glyph, size = 19.dp, color = pal.acc, fill = on)
+                        Spacer(Modifier.width(11.dp))
+                        Lbl(t.name, Modifier.weight(1f), weight = FontWeight.Medium)
+                        Tick(on)
+                    }
+                }
             }
         }
-        if (st.tags.isNotEmpty()) {
-            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-            androidx.compose.foundation.layout.FlowRow(
-                androidx.compose.ui.Modifier.fillMaxWidth().frosted(st, androidx.compose.foundation.shape.RoundedCornerShape(j), wash = 0.4f, edge = 0.16f).padding(12.dp),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-            ) {
-                st.tags.forEach { t -> TagChip(st, t.glyph, t.name, app.key in t.apps) { st.toggleTag(t.id, app.key) } }
+        Row(Modifier.fillMaxWidth().height(54.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            NamePiece(name, if (st.tags.isEmpty()) "Name your first tag" else "New tag", corners(INNER, INNER, INNER, OUTER), Modifier.weight(1f).fillMaxHeight()) { name = it }
+            IconPiece(if (name.isNotBlank()) "add" else "check", corners(INNER, INNER, OUTER, INNER), Modifier.width(62.dp).fillMaxHeight(), Tone.Solid, 24.dp) {
+                if (name.isNotBlank()) add() else ui.back()
             }
-        }
-        // A new tag, with this app already in it.
-        androidx.compose.foundation.layout.Row(
-            androidx.compose.ui.Modifier.fillMaxWidth().height(60.dp).frosted(st, corners(j, j, big, big), wash = 0.4f, edge = 0.16f).padding(horizontal = 10.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-        ) {
-            NameField(name, if (st.tags.isEmpty()) "Name your first tag" else "New tag", androidx.compose.ui.Modifier.weight(1f)) { name = it }
-            androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.width(8.dp))
-            if (name.isNotBlank()) AccentButton("Add") { st.newTag(name.trim(), apps = listOf(app.key)); name = "" }
-            else PlainButton("Done") { ui.back() }
         }
     }
 }
 
 /** Rename a tag, pick its symbol, or delete it. */
-@androidx.compose.runtime.Composable
-fun TagEditPanel(st: HomeState, ui: Ui, modifier: androidx.compose.ui.Modifier) {
-    val pal = LocalPal.current
+@Composable
+fun TagEditPanel(st: HomeState, ui: Ui, modifier: Modifier) {
     val tag = st.tags.firstOrNull { it.id == ui.tagId } ?: return
-    var name by androidx.compose.runtime.remember(ui.openCount) { androidx.compose.runtime.mutableStateOf(tag.name) }
-    var glyph by androidx.compose.runtime.remember(ui.openCount) { androidx.compose.runtime.mutableStateOf(tag.glyph) }
-    val big = 22.dp
-    val j = Rad.joined
-    androidx.compose.foundation.layout.Column(modifier, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
-        PanelHead(st, corners(big, big, j, j)) {
-            androidx.compose.foundation.layout.Box(
-                androidx.compose.ui.Modifier.size(36.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(pal.acc),
-                contentAlignment = androidx.compose.ui.Alignment.Center,
-            ) { Glyph(glyph, size = 20.dp, color = pal.ink, fill = true) }
-            androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.width(12.dp))
-            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.weight(1f)) {
-                Title(if (ui.tagFresh) "New tag" else "Edit tag", size = 16.sp)
-                Lbl(if (tag.apps.size == 1) "1 app · hold an app → Tags to add more" else "${tag.apps.size} apps · hold an app → Tags to add more", size = 12.sp, color = pal.sub, maxLines = 2)
+    var name by remember(ui.openCount) { mutableStateOf(tag.name) }
+    var glyph by remember(ui.openCount) { mutableStateOf(tag.glyph) }
+    Column(modifier.panel(st).holdTaps().padding(8.dp), verticalArrangement = Arrangement.spacedBy(GAP)) {
+        val apps = if (tag.apps.size == 1) "1 app" else "${tag.apps.size} apps"
+        PanelHead(if (ui.tagFresh) "New tag" else "Edit tag", apps) { Disc(glyph, true, 38.dp) }
+        NamePiece(name, "Name", RoundedCornerShape(INNER), Modifier.fillMaxWidth().height(50.dp)) { name = it }
+        // The symbols, eight across.
+        TAG_GLYPHS.chunked(8).forEach { row ->
+            Row(Modifier.fillMaxWidth().height(42.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                row.forEach { g -> IconPiece(g, RoundedCornerShape(INNER), Modifier.weight(1f).fillMaxHeight(), if (g == glyph) Tone.Solid else Tone.Plain) { glyph = g } }
             }
         }
-        androidx.compose.foundation.layout.Box(
-            androidx.compose.ui.Modifier.fillMaxWidth().height(60.dp).frosted(st, androidx.compose.foundation.shape.RoundedCornerShape(j), wash = 0.4f, edge = 0.16f).padding(horizontal = 10.dp),
-            contentAlignment = androidx.compose.ui.Alignment.CenterStart,
-        ) { NameField(name, "Name", androidx.compose.ui.Modifier.fillMaxWidth()) { name = it } }
-        // the symbol, in a grid of eight across
-        androidx.compose.foundation.layout.Column(
-            androidx.compose.ui.Modifier.fillMaxWidth().frosted(st, androidx.compose.foundation.shape.RoundedCornerShape(j), wash = 0.4f, edge = 0.16f).padding(10.dp),
-            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
-        ) {
-            TAG_GLYPHS.chunked(8).forEach { row ->
-                androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween) {
-                    row.forEach { g ->
-                        val on = g == glyph
-                        androidx.compose.foundation.layout.Box(
-                            androidx.compose.ui.Modifier.size(38.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                                .background(if (on) pal.acc else androidx.compose.ui.graphics.Color.Transparent).clickable { glyph = g },
-                            contentAlignment = androidx.compose.ui.Alignment.Center,
-                        ) { Glyph(g, size = 20.dp, color = if (on) pal.ink else pal.fg, fill = on) }
-                    }
-                }
-            }
-        }
-        androidx.compose.foundation.layout.Row(
-            androidx.compose.ui.Modifier.fillMaxWidth().height(58.dp).frosted(st, corners(j, j, big, big), wash = 0.4f, edge = 0.16f).padding(horizontal = 10.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-        ) {
-            if (!ui.tagFresh) PlainButton("Delete", color = androidx.compose.ui.graphics.Color(0xFFE8A39B)) { st.deleteTag(tag.id); ui.back() }
-            androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.weight(1f))
-            PlainButton("Cancel") { if (ui.tagFresh) st.deleteTag(tag.id); ui.back() }
-            androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.width(6.dp))
-            AccentButton("Save") { st.editTag(tag.id, name.trim(), glyph); ui.back() }
+        Row(Modifier.fillMaxWidth().height(50.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            if (!ui.tagFresh) WordEnd("Delete", corners(INNER, INNER, INNER, OUTER), color = DangerRed) { st.deleteTag(tag.id); ui.back() }
+            WordEnd("Cancel", corners(INNER, INNER, INNER, if (ui.tagFresh) OUTER else INNER)) { if (ui.tagFresh) st.deleteTag(tag.id); ui.back() }
+            WordEnd("Save", corners(INNER, INNER, OUTER, INNER), Tone.Solid) { st.editTag(tag.id, name.trim(), glyph); ui.back() }
         }
     }
 }
 
-@androidx.compose.runtime.Composable
-private fun PanelHead(st: HomeState, shape: androidx.compose.ui.graphics.Shape, content: @androidx.compose.runtime.Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
-    androidx.compose.foundation.layout.Row(
-        androidx.compose.ui.Modifier.fillMaxWidth().height(64.dp).frosted(st, shape, wash = 0.4f, edge = 0.16f).padding(horizontal = 14.dp),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-        content = content,
-    )
-}
-
-/** A tag as a chip: rose when the app is in it. */
-@androidx.compose.runtime.Composable
-fun TagChip(st: HomeState, glyph: String, name: String, on: Boolean, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(17.dp)
-    androidx.compose.foundation.layout.Row(
-        androidx.compose.ui.Modifier.height(34.dp)
-            .then(if (on) androidx.compose.ui.Modifier.clip(shape).background(pal.acc) else androidx.compose.ui.Modifier.clip(shape).background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.10f)))
-            .clickable(onClick = onClick).padding(horizontal = 12.dp),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-    ) {
-        Glyph(glyph, size = 16.dp, color = if (on) pal.ink else pal.acc, fill = on)
-        androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.width(6.dp))
-        Lbl(name, size = 13.sp, color = if (on) pal.ink else pal.fg, weight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+@Composable
+private fun PanelHead(title: String, sub: String, icon: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).flat(stackEnds(true, false)).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        icon()
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Lbl(title, size = 15.sp, weight = FontWeight.SemiBold)
+            Lbl(sub, size = 12.sp, color = LocalPal.current.sub, maxLines = 2)
+        }
     }
 }
 
-@androidx.compose.runtime.Composable
-private fun NameField(text: String, hint: String, modifier: androidx.compose.ui.Modifier, onChange: (String) -> Unit) {
+/** A word on a piece, sharing its row evenly with the others. */
+@Composable
+private fun RowScope.WordEnd(word: String, shape: Shape, tone: Tone = Tone.Plain, color: Color? = null, onClick: () -> Unit) {
     val pal = LocalPal.current
-    androidx.compose.foundation.layout.Box(
-        modifier.height(40.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.08f)).padding(horizontal = 12.dp),
-        contentAlignment = androidx.compose.ui.Alignment.CenterStart,
-    ) {
-        if (text.isEmpty()) Lbl(hint, size = 15.sp, color = pal.sub)
-        androidx.compose.foundation.text.BasicTextField(
-            text, { onChange(it.take(24)) }, androidx.compose.ui.Modifier.fillMaxWidth(), singleLine = true,
-            textStyle = androidx.compose.ui.text.TextStyle(color = pal.fg, fontSize = 15.sp, fontFamily = Sans),
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(pal.acc),
-        )
+    Box(Modifier.weight(1f).fillMaxHeight().flat(shape, tone).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Lbl(word, color = color ?: if (tone == Tone.Solid) pal.ink else pal.fg, weight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun NamePiece(text: String, hint: String, shape: Shape, modifier: Modifier, onChange: (String) -> Unit) {
+    Box(modifier.flat(shape, Tone.Lit).padding(horizontal = 15.dp), contentAlignment = Alignment.CenterStart) {
+        TextLine(text, hint, Modifier.fillMaxWidth()) { onChange(it.take(24)) }
     }
 }

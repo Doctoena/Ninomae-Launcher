@@ -60,7 +60,7 @@ object Actions {
     fun split(ctx: Context, st: HomeState, first: AppEntry, second: AppEntry?) {
         val svc = SplitService.instance
         if (svc == null) {
-            toast(ctx, "Turn on Ninomae Home in Accessibility to use split screen")
+            toast(ctx, "Turn on Ninomae Launcher in Accessibility to use split screen")
             openAccessibility(ctx)
             return
         }
@@ -98,7 +98,7 @@ object Actions {
         val svc = SplitService.instance
         if (svc == null) {
             val switchedOn = (Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: "").contains(ctx.packageName)
-            toast(ctx, if (switchedOn) "Android disconnected Ninomae Home's accessibility. Switch it off and on again." else "Turn on Ninomae Home in Accessibility for this")
+            toast(ctx, if (switchedOn) "Android disconnected Ninomae Launcher's accessibility. Switch it off and on again." else "Turn on Ninomae Launcher in Accessibility for this")
             openAccessibility(ctx)
             return
         }
@@ -150,7 +150,7 @@ object Actions {
 
     fun toggleRotate(ctx: Context) {
         if (!Settings.System.canWrite(ctx)) {
-            toast(ctx, "Allow Ninomae Home to change system settings for auto-rotate")
+            toast(ctx, "Allow Ninomae Launcher to change system settings for auto-rotate")
             return openWriteSettings(ctx)
         }
         Settings.System.putInt(ctx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (Status.rotate) 0 else 1)

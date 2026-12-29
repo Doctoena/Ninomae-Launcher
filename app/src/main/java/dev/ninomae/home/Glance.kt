@@ -25,14 +25,12 @@ import kotlin.math.roundToInt
 
 /** At a glance: the next thing in your calendar and the weather, for the clock and greeting widgets. */
 object Glance {
-    data class Event(val title: String, val whenText: String)
-    data class Weather(val temp: String, val text: String, val glyph: String)
+    data class Event(val title: String, val whenText: String, val begin: Long, val place: String)
+    data class Weather(val temp: String, val text: String, val glyph: String, val low: String? = null, val hours: List<Hour> = emptyList())
+    /** One hour of the forecast; [at] is empty for the hour we're in. */
+    data class Hour(val at: String, val glyph: String, val temp: String)
 
     var event by mutableStateOf<Event?>(null)
-        private set
-    /** The rest of today's events, for the widgets page. */
-    data class Today(val time: String, val title: String, val begin: Long, val end: String? = null)
-    var today by mutableStateOf<List<Today>>(emptyList())
         private set
     var weather by mutableStateOf<Weather?>(null)
         private set
@@ -42,18 +40,17 @@ object Glance {
 
     fun has(ctx: Context, p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
-    /** Called when home comes back and every so often while it's showing. */
     /** Bumped on every refresh (the launcher coming back, say), so widgets that read the calendar reload. */
     var stamp by mutableStateOf(0)
         private set
 
+    /** Called when home comes back and every so often while it's showing. */
     fun refresh(ctx: Context, st: HomeState) {
         stamp++
         val app = ctx.applicationContext
         scope.launch {
             val cal = st.glanceCalendar && has(app, Manifest.permission.READ_CALENDAR)
             event = if (cal) withContext(Dispatchers.IO) { nextEvent(app) } else null
-            today = if (cal) withContext(Dispatchers.IO) { todayEvents(app) } else emptyList()
             if (!st.glanceWeather) {
                 weather = null
             } else if (System.currentTimeMillis() - weatherAt > 30 * 60_000 && has(app, Manifest.permission.ACCESS_COARSE_LOCATION)) {
@@ -77,20 +74,23 @@ object Glance {
         val until = now + 24 * 3600_000L
         val cur = CalendarContract.Instances.query(
             ctx.contentResolver,
-            arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY),
+            arrayOf(
+                CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END,
+                CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.EVENT_LOCATION,
+            ),
             now, until,
         ) ?: return@runCatching null
         cur.use { c ->
-            var best: Triple<String, Long, Long>? = null
+            var best: Triple<String, Long, String>? = null
             while (c.moveToNext()) {
                 if (c.getInt(3) == 1) continue
                 val title = c.getString(0)?.takeIf { it.isNotBlank() } ?: continue
                 val begin = c.getLong(1)
                 val end = c.getLong(2)
                 if (end < now) continue
-                if (best == null || begin < best.second) best = Triple(title, begin, end)
+                if (best == null || begin < best.second) best = Triple(title, begin, c.getString(4).orEmpty())
             }
-            best?.let { (title, begin, _) ->
+            best?.let { (title, begin, place) ->
                 val mins = ((begin - now) / 60_000).toInt()
                 val time = DateFormat.getTimeFormat(ctx).format(Date(begin))
                 val whenText = when {
@@ -99,33 +99,10 @@ object Glance {
                     isTomorrow(begin) -> "tomorrow $time"
                     else -> time
                 }
-                Event(title, whenText)
+                Event(title, whenText, begin, place.lineSequence().first().substringBefore(',').trim())
             }
         }
     }.getOrNull()
-
-    /** What's left of today, timed events first by start, all-day ones as "All day". */
-    private fun todayEvents(ctx: Context): List<Today> = runCatching {
-        val now = System.currentTimeMillis()
-        val end = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59); set(Calendar.SECOND, 59) }.timeInMillis
-        val cur = CalendarContract.Instances.query(
-            ctx.contentResolver,
-            arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY),
-            now, end,
-        ) ?: return@runCatching emptyList()
-        val out = mutableListOf<Today>()
-        cur.use { c ->
-            while (c.moveToNext()) {
-                val title = c.getString(0)?.takeIf { it.isNotBlank() } ?: continue
-                val begin = c.getLong(1)
-                if (c.getLong(2) < now) continue
-                val allDay = c.getInt(3) == 1
-                val fmt = DateFormat.getTimeFormat(ctx)
-                out += Today(if (allDay) "All day" else fmt.format(Date(begin)), title, if (allDay) 0 else begin, if (allDay) null else fmt.format(Date(c.getLong(2))))
-            }
-        }
-        out.sortedBy { it.begin }.take(6)
-    }.getOrDefault(emptyList())
 
     private fun isTomorrow(t: Long): Boolean {
         val a = Calendar.getInstance()
@@ -151,19 +128,36 @@ object Glance {
         val fahrenheit = Locale.getDefault().country in setOf("US", "LR", "MM")
         val url = URL(
             "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-                "&current=temperature_2m,weather_code,is_day" + if (fahrenheit) "&temperature_unit=fahrenheit" else "",
+                "&current=temperature_2m,weather_code,is_day&hourly=temperature_2m,weather_code,is_day&forecast_hours=6" +
+                "&daily=temperature_2m_min&forecast_days=1&timezone=auto" + if (fahrenheit) "&temperature_unit=fahrenheit" else "",
         )
         val conn = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000
             readTimeout = 8000
         }
         val body = conn.inputStream.bufferedReader().use { it.readText() }
-        val cur = JSONObject(body).getJSONObject("current")
+        val all = JSONObject(body)
+        val cur = all.getJSONObject("current")
         val code = cur.getInt("weather_code")
         val day = cur.optInt("is_day", 1) == 1
         val (text, glyph) = describe(code, day)
-        Weather("${cur.getDouble("temperature_2m").roundToInt()}°", text, glyph)
+        val now = degrees(cur.getDouble("temperature_2m"))
+        val low = all.optJSONObject("daily")?.optJSONArray("temperature_2m_min")?.optDouble(0)?.takeIf { !it.isNaN() }?.let(::degrees)
+        // The hour we're in says what it is now, not what was forecast for the start of it.
+        val hours = all.optJSONObject("hourly")?.let { hours(ctx, it) }.orEmpty().mapIndexed { i, h -> if (i == 0) Hour("", glyph, now) else h }
+        Weather(now, text, glyph, low, hours)
     }.getOrNull()
+
+    private fun degrees(t: Double) = "${t.roundToInt()}°".replace('-', '\u2212')
+
+    private fun hours(ctx: Context, o: JSONObject): List<Hour> {
+        val time = o.getJSONArray("time")
+        val fmt = java.time.format.DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(ctx)) "HH:mm" else "h a", Locale.US)
+        return (0 until minOf(6, time.length())).map { i ->
+            val glyph = describe(o.getJSONArray("weather_code").getInt(i), o.getJSONArray("is_day").optInt(i, 1) == 1).second
+            Hour(if (i == 0) "" else java.time.LocalDateTime.parse(time.getString(i)).format(fmt), glyph, degrees(o.getJSONArray("temperature_2m").getDouble(i)))
+        }
+    }
 
     private fun describe(code: Int, day: Boolean): Pair<String, String> = when (code) {
         0 -> "Clear" to if (day) "clear_day" else "clear_night"

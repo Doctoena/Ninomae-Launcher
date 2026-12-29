@@ -1,15 +1,11 @@
 package dev.ninomae.home
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -19,19 +15,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/**
- * The dock (C3): one squircle of frosted glass. Pinned apps, then (inner screen) recent apps after a
- * hairline, then a rose all-apps squircle (no sheen line on top: the user didn't like it). An app with notifications gets a small rose bar under it.
- * Holding an app joins its menu onto the dock; it also takes drops.
- */
 /** How many pinned apps the dock shows on each screen (the cover is a phone, the inner screen a desktop). */
 fun dockRoom(screen: Int) = if (screen == 1) 4 else 9
 
@@ -40,6 +31,10 @@ fun HomeState.dockFull(screen: Int) = pinned.count { app(it) != null } >= dockRo
 
 const val DOCK_FULL = "The dock is full. Unpin an app to make room"
 
+/**
+ * The dock: a floating bar with the icons straight on it. Pinned apps, then (inner screen) recent apps, then
+ * search, each set apart by a fine line. Holding an app opens its menu; it also takes drops.
+ */
 @Composable
 fun Dock(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
     val pal = LocalPal.current
@@ -48,63 +43,49 @@ fun Dock(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
     val badged = remember(notes) { notes.map { it.pkg }.toSet() }
     val pinned = st.pinned.mapNotNull { st.app(it) }.take(dockRoom(if (compact) 1 else 0))
     val recents = if (st.dockRecentsOn) st.dockRecents(if (compact) 0 else 3) else emptyList()
-    val menuOnDock = ui.layer == Layer.Menu && ui.menuFromDock
     val dropping = ui.drag != null && ui.dockRect.contains(ui.dragPos)
-    // A squircle, like the rest of the shell: rounded corners, not a round-ended capsule.
-    val r = 24.dp
-    val top = if (menuOnDock) Rad.joined else r
-    val shape = RoundedCornerShape(top, top, r, r)
+    val cell = if (compact) 63.dp else 58.dp
     SideEffect {
-        ui.dockSlotPx = with(density) { 58.dp.toPx() }
-        ui.dockPadPx = with(density) { 14.dp.toPx() }
+        ui.dockSlotPx = with(density) { cell.toPx() }
+        ui.dockPadPx = 0f
     }
     Row(
-        modifier
-            .height(DOCK_H)
-            .onGloballyPositioned { ui.dockRect = it.boundsInRoot(); ui.pinRect = it.boundsInRoot() }
-            .frosted(st, shape, wash = if (dropping) 0.12f else 0.26f, edge = 0.2f)
-            .padding(horizontal = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier.dockBar(st, wash = if (dropping) 0.6f else 0.78f)
+            .onGloballyPositioned { ui.dockRect = it.boundsInRoot(); ui.pinRect = it.boundsInRoot() },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (pinned.isEmpty()) {
-            Lbl("Drag apps here to pin them", Modifier.padding(horizontal = 6.dp), size = 13.sp, color = pal.sub)
-        }
-        pinned.forEach { app -> DockIcon(st, ui, app, fromDock = true, badge = st.dots && app.pkg in badged) { ui.pinRect } }
+        if (pinned.isEmpty()) Lbl("Drag apps here to pin them", Modifier.padding(horizontal = 14.dp), size = 13.sp, color = pal.sub)
+        pinned.forEach { app -> DockApp(st, ui, app, cell, fromDock = true, badge = st.dots && app.pkg in badged) }
         if (recents.isNotEmpty()) {
-            Hairline()
-            recents.forEach { app -> DockIcon(st, ui, app, fromDock = false, badge = st.dots && app.pkg in badged) { ui.pinRect } }
+            BarLine()
+            recents.forEach { app -> DockApp(st, ui, app, cell, fromDock = false, badge = st.dots && app.pkg in badged) }
         }
-        Hairline()
+        BarLine()
         Box(
-            Modifier.size(48.dp).clip(iconShape(48.dp)).background(pal.acc).pressScale().clickable { ui.toggle(Layer.Apps) },
+            Modifier.width(cell).fillMaxHeight().pressScale().semantics { contentDescription = "All apps and search" }
+                .clickable(interactionSource = null, indication = null) { ui.toggle(Layer.Apps) },
             contentAlignment = Alignment.Center,
-        ) { Glyph("apps", size = 24.dp, color = pal.ink) }
+        ) { AppsSearchIcon(33.dp, pal.acc) }
     }
 }
 
 @Composable
-private fun Hairline() {
-    Box(Modifier.size(1.dp, 34.dp).background(Color.White.copy(alpha = 0.2f)))
-}
-
-@Composable
-private fun DockIcon(st: HomeState, ui: Ui, app: AppEntry, fromDock: Boolean, badge: Boolean, pieceRect: () -> Rect) {
+private fun DockApp(st: HomeState, ui: Ui, app: AppEntry, width: Dp, fromDock: Boolean, badge: Boolean) {
     val ctx = LocalContext.current
     val dragged = ui.drag?.src?.let { it.fromDock && it.appKey == app.key } == true
-    Box(Modifier.alpha(if (dragged) 0.25f else 1f)) {
-        Box(
-            Modifier
-                .pressScale()
-                .clip(RoundedCornerShape(16.dp))
-                .holdable(
-                    onTap = { Actions.open(ctx, st, app) },
-                    onHold = { pos ->
-                        ui.hold = Hold(DragSrc(appKey = app.key, fromDock = fromDock), pos)
-                        ui.showMenu(app, pieceRect(), above = true, fromDock = true)
-                    },
-                ),
-        ) { GlassIcon(app, 48.dp) }
-        if (badge) NoteBar()
+    val held = ui.layer == Layer.Menu && ui.menuFromDock && ui.menuApp?.key == app.key
+    Box(
+        Modifier.width(width).fillMaxHeight().pressScale().then(if (held) Modifier.padding(vertical = 5.dp).flat(CircleShape, Tone.Lit) else Modifier).alpha(if (dragged) 0.25f else 1f)
+            .holdable(
+                onTap = { Actions.open(ctx, st, app) },
+                onHold = { pos ->
+                    ui.hold = Hold(DragSrc(appKey = app.key, fromDock = fromDock), pos)
+                    ui.showMenu(app, ui.pinRect, above = true, fromDock = true)
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        PieceIcon(app, 40.dp)
+        if (badge) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = if (held) 2.dp else 7.dp).size(14.dp, 3.dp).clip(CircleShape).background(LocalPal.current.acc))
     }
 }

@@ -1,75 +1,69 @@
 package dev.ninomae.home
 
-import androidx.compose.foundation.Image
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.graphics.FilterQuality
-import kotlinx.coroutines.launch
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.ui.zIndex
 import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+
+/** How far in from the sides everything sits. */
+private val PAD = 24.dp
+private val PREVIEW_H = 184.dp
+/** An app in the edge sidebar's list. */
+private val APP_H = 46.dp
 
 private data class Category(val id: String, val glyph: String, val title: String)
 
@@ -99,13 +93,14 @@ private val INDEX = listOf(
     Entry("look", "blur_on", "Glass", "frost blur tint dark transparent strength"),
     Entry("home", "person", "Your name", "greeting"),
     Entry("home", "grid_view", "Grid size", "columns rows across down layout"),
+    Entry("home", "schedule", "Clock drawer", "time weather hours next event top cover"),
     Entry("home", "label", "App names", "labels text"),
     Entry("home", "circle_notifications", "Notification dots", "badges"),
     Entry("home", "view_agenda", "Widgets page", "today feed left page calendar"),
     Entry("home", "history", "Recent apps in the dock", "dock recents"),
     Entry("home", "lock", "Lock the layout", "lock"),
     Entry("home", "edit", "Edit the home screen", "widgets move"),
-    Entry("gestures", "swipe_down", "Swipe down", "deck notifications panel"),
+    Entry("gestures", "swipe_down", "Swipe down", "controls notifications panel deck"),
     Entry("gestures", "swipe_up", "Swipe up", "drawer all apps"),
     Entry("gestures", "touch_app", "Double-tap to lock", "lock screen off"),
     Entry("edge", "view_sidebar", "Edge sidebar", "side edge slide shortcuts favourites rail"),
@@ -126,8 +121,8 @@ private val INDEX = listOf(
 )
 
 /**
- * Settings on frosted glass (T2 · Bento): a search for any setting, then tiles of different sizes,
- * each showing what it's set to. A tile opens its page; back (or ←) returns here.
+ * Settings: a quiet list of pages with what each is set to, and a search for any setting near the thumb. A page is plain
+ * lines. The ones that change how something looks keep a preview of it on top while the lines scroll.
  */
 @Composable
 fun SettingsPanel(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
@@ -140,22 +135,22 @@ fun SettingsPanel(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
     BackHandler(enabled = page != null && ui.layer == Layer.Settings) { page = null }
 
     Box(modifier) {
-        GlassBackdrop(st) { ui.settings }
-        Column(
+        GlassBackdrop(st, wash = 0.86f) { ui.settings }
+        Box(
             Modifier.fillMaxSize()
                 .graphicsLayer {
                     val e = FastOutSlowInEasing.transform(((ui.settings - 0.12f) / 0.88f).coerceIn(0f, 1f))
                     alpha = e
                     translationY = (1f - e) * 40.dp.toPx()
-                    val k = 0.97f + 0.03f * e
-                    scaleX = k; scaleY = k
                 }
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-                .padding(horizontal = 14.dp),
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+            contentAlignment = Alignment.TopCenter,
         ) {
             AnimatedContent(
                 page,
+                // The inner screen keeps the lines short enough to read across.
+                Modifier.widthIn(max = 520.dp).fillMaxSize(),
                 transitionSpec = {
                     val forward = targetState != null
                     (slideInHorizontally { if (forward) it / 5 else -it / 5 } + fadeIn()) togetherWith
@@ -163,52 +158,73 @@ fun SettingsPanel(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
                 },
                 label = "settings",
             ) { p ->
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 12.dp, bottom = 24.dp)) {
-                    if (p == null) {
-                        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Title("Settings", Modifier.weight(1f), size = 32.sp)
-                            GlassButton("close", 44.dp) { ui.close() }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        SearchField(q) { q = it }
-                        Spacer(Modifier.height(10.dp))
-                        if (q.isBlank()) Bento(st, compact) { page = it }
-                        else Results(q) { page = it; q = "" }
-                    } else {
-                        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GlassButton("arrow_back", 44.dp) { page = null }
-                            Spacer(Modifier.width(12.dp))
-                            Title(CATS.first { it.id == p }.title, size = 30.sp)
-                        }
-                        Spacer(Modifier.height(16.dp))
-                        PageBody(st, ui, p)
-                    }
-                }
+                if (p == null) Front(st, ui, compact, q, { q = it }) { page = it; q = "" }
+                else Page(st, ui, p) { page = null }
             }
         }
     }
 }
 
+// ---------------------------------------------------------------- the front page
+
 @Composable
-private fun SearchField(q: String, onChange: (String) -> Unit) {
+private fun Front(st: HomeState, ui: Ui, compact: Boolean, q: String, onType: (String) -> Unit, open: (String) -> Unit) {
     val pal = LocalPal.current
-    Row(
-        Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(25.dp)).background(glass(0.12f))
-            .border(1.dp, glassEdge(), RoundedCornerShape(25.dp)).padding(start = 18.dp, end = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Glyph("search", size = 21.dp, color = pal.acc)
-        Spacer(Modifier.width(12.dp))
-        BasicTextField(
-            q, onChange, Modifier.weight(1f), singleLine = true,
-            textStyle = TextStyle(color = pal.fg, fontSize = 16.sp, fontFamily = Sans),
-            cursorBrush = SolidColor(pal.acc),
-            decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (q.isEmpty()) Lbl("Search settings", size = 15.sp, color = pal.sub); inner() } },
-        )
-        if (q.isNotEmpty()) GlassButton("close") { onChange("") }
+    Column(Modifier.fillMaxSize()) {
+        Lbl("Settings", Modifier.padding(start = PAD, top = 22.dp, bottom = 16.dp), size = 30.sp, weight = FontWeight.SemiBold)
+        Box(Modifier.weight(1f)) {
+            if (q.isBlank()) Column(Modifier.fillMaxSize().fadeEnds().verticalScroll(rememberScrollState()).padding(vertical = 10.dp)) {
+                CATS.forEach { c ->
+                    val (state, ask) = stateOf(st, c.id, compact)
+                    Line(c.glyph, c.title, height = 56.dp, onClick = { open(c.id) }) {
+                        Lbl(state, size = 14.sp, color = if (ask) pal.acc else pal.sub, weight = if (ask) FontWeight.SemiBold else FontWeight.Normal)
+                    }
+                }
+            } else Results(q, open)
+        }
+        Row(
+            Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp).fillMaxWidth().height(54.dp).frosted(st, CircleShape, wash = 0.78f, edge = 0.09f)
+                .padding(start = 20.dp, end = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Glyph("search", size = 22.dp, color = pal.acc)
+            Spacer(Modifier.width(14.dp))
+            TextLine(q, "Search settings", Modifier.weight(1f), size = 16.sp, onChange = onType)
+            Tap("close") { if (q.isEmpty()) ui.close() else onType("") }
+        }
     }
 }
 
+/** What a page is set to, in a word or two, and whether it needs something from you. */
+@Composable
+private fun stateOf(st: HomeState, page: String, compact: Boolean): Pair<String, Boolean> {
+    val ctx = LocalContext.current
+    fun list(vararg on: Pair<String, Boolean>) = on.filter { it.second }.joinToString(", ") { it.first }.replaceFirstChar { it.uppercase() }.ifEmpty { "Off" }
+    return when (page) {
+        "look" -> if (st.glassStale) "Pick your wallpaper" to true else when (st.colourSource) {
+            0 -> "Samsung's colours"
+            1 -> "Wallpaper colours"
+            else -> swatches.firstOrNull { it.first == st.swatch }?.second ?: "Your colour"
+        } to false
+        "home" -> (if (compact) "${GridSize.coverCols} × ${GridSize.coverRows}" else "${GridSize.innerCols} × ${GridSize.innerRows}") to false
+        "gestures" -> list("drawer" to true, "controls" to ((if (compact) st.swipeDown else st.swipeDownInner) == 0), "lock" to st.doubleTapLock) to false
+        "edge" -> (if (!st.edgeOn) "Off" else (if (st.edgeRight) "Right" else "Left") + " · " + st.edgeList().size.let { if (it == 1) "1 app" else "$it apps" }) to false
+        "photos" -> (if (!Photos.configured(st)) "Not connected" else PHOTO_MODES[st.immichMode.coerceIn(0, 2)]) to false
+        "search" -> list(
+            "apps" to true, "people" to (st.searchContacts && Search.canReadContacts(ctx)),
+            "events" to (st.searchCalendar && Search.canReadCalendar(ctx)), "files" to (st.searchFiles && Search.canReadFiles()),
+        ) to false
+        "glance" -> list("calendar" to st.glanceCalendar, "weather" to st.glanceWeather) to false
+        "bar" -> (if (if (compact) st.barCover else st.barInner) "Ninomae" else "Samsung") to false
+        "hidden" -> (if (st.hidden.isEmpty()) "None" else "${st.hidden.size}") to false
+        "access" -> listOf(st.isDefaultHome, st.notifAccess, st.a11yOn, st.canWrite).count { !it }.let { if (it == 0) "All on" to false else "$it off" to true }
+        else -> "" to false
+    }
+}
+
+private val PHOTO_MODES = listOf("On this day", "Favourites", "Random")
+
+/** Settings that match, the first one nearest the search. */
 @Composable
 private fun Results(q: String, onOpen: (String) -> Unit) {
     val pal = LocalPal.current
@@ -216,205 +232,14 @@ private fun Results(q: String, onOpen: (String) -> Unit) {
     val hits = INDEX.filter { e ->
         val cat = CATS.first { it.id == e.page }.title
         e.title.lowercase().contains(t) || e.words.contains(t) || cat.lowercase().contains(t)
-    }
-    if (hits.isEmpty()) {
-        Lbl("No setting matches “${q.trim()}”", Modifier.fillMaxWidth().padding(16.dp), color = pal.sub)
-        return
-    }
-    Rows(*hits.map { e ->
-        @Composable { NavRow(e.glyph, e.title, CATS.first { it.id == e.page }.title) { onOpen(e.page) } }
-    }.toTypedArray())
-}
-
-// ---------------------------------------------------------------- bento
-
-@Composable
-private fun Bento(st: HomeState, compact: Boolean, open: (String) -> Unit) {
-    val ctx = LocalContext.current
-    val gap = 8.dp
-    val search = @Composable { m: Modifier ->
-        Tile(m, "Search", if (st.searchContacts && Search.canReadContacts(ctx)) "Apps, maths, people" else "Apps, maths, settings", { open("search") }) {
-            Title("12 × 4 = 48", size = 18.sp, color = LocalPal.current.acc)
-        }
-    }
-    val glance = @Composable { m: Modifier -> GlanceTile(st, m) { open("glance") } }
-
-    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-        Row(Modifier.fillMaxWidth().height(248.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            LookTile(st, Modifier.weight(1f).fillMaxHeight()) { open("look") }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(gap)) {
-                HomeTile(st, compact, Modifier.fillMaxWidth().weight(1f)) { open("home") }
-                GesturesTile(st, Modifier.fillMaxWidth().weight(1f)) { open("gestures") }
+    }.sortedByDescending { it.title.lowercase().startsWith(t) }
+    LazyColumn(Modifier.fillMaxSize().fadeEnds(), reverseLayout = true, contentPadding = PaddingValues(vertical = 10.dp)) {
+        if (hits.isEmpty()) item { Lbl("No setting matches “${q.trim()}”", Modifier.padding(horizontal = PAD, vertical = 14.dp), size = 15.sp, color = pal.sub, maxLines = 2) }
+        items(hits) { e ->
+            Line(e.glyph, e.title, onClick = { onOpen(e.page) }) {
+                val cat = CATS.first { it.id == e.page }.title
+                if (cat != e.title) Lbl(cat, size = 14.sp, color = pal.sub)
             }
-            if (!compact) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(gap)) {
-                search(Modifier.fillMaxWidth().weight(1f))
-                glance(Modifier.fillMaxWidth().weight(1f))
-            }
-        }
-        if (compact) Row(Modifier.fillMaxWidth().height(110.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            search(Modifier.weight(1f).fillMaxHeight())
-            glance(Modifier.weight(1f).fillMaxHeight())
-        }
-        // The small ones, joined into a strip. Access gets a dot while something is still off.
-        val access = listOf(st.isDefaultHome, st.notifAccess, st.a11yOn, st.canWrite).count { it }
-        val small = listOf(
-            Triple("bar", "smartphone", "Status bar") to false,
-            Triple("hidden", "visibility_off", if (st.hidden.isEmpty()) "Hidden" else "Hidden · ${st.hidden.size}") to false,
-            Triple("access", "verified_user", "Access") to (access < 4),
-            Triple("backup", "backup", "Backup") to false,
-        )
-        Row(Modifier.fillMaxWidth().height(88.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            small.forEachIndexed { i, (c, flag) ->
-                val l = if (i == 0) 22.dp else 6.dp
-                val r = if (i == small.lastIndex) 22.dp else 6.dp
-                Box(
-                    Modifier.weight(1f).fillMaxHeight().glassPiece(corners(l, r, r, l)).pressScale(0.96f).clickable { open(c.first) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        GlassBadge(c.second, 32.dp)
-                        Spacer(Modifier.height(6.dp))
-                        Lbl(c.third, size = 12.5.sp, weight = FontWeight.Medium)
-                    }
-                    if (flag) Dot(Modifier.align(Alignment.TopEnd).padding(10.dp))
-                }
-            }
-        }
-        // The two wide tiles, joined.
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            EdgeTile(st, corners(22.dp, 22.dp, 6.dp, 6.dp)) { open("edge") }
-            PhotosTile(st, corners(6.dp, 6.dp, 22.dp, 22.dp)) { open("photos") }
-        }
-    }
-}
-
-/** A wide tile under the rest: the edge sidebar, with what it's set to. */
-@Composable
-private fun EdgeTile(st: HomeState, shape: Shape, onClick: () -> Unit) {
-    val state = if (!st.edgeOn) "Off" else listOf("On", if (st.edgeRight) "right" else "left", st.edgeList().size.let { if (it == 1) "1 app" else "$it apps" }).joinToString(" · ")
-    WideTile("view_sidebar", "Edge sidebar", state, shape, onClick)
-}
-
-@Composable
-private fun PhotosTile(st: HomeState, shape: Shape, onClick: () -> Unit) {
-    val state = if (!Photos.configured(st)) "Connect your Immich" else "Immich · " + when (st.immichMode) { 0 -> "on this day"; 1 -> "favourites"; else -> "random" }
-    WideTile("photo_library", "Photos", state, shape, onClick)
-}
-
-/** A wide tile under the bento: a badge, its name, and what it's set to. */
-@Composable
-private fun WideTile(glyph: String, name: String, state: String, shape: Shape, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    Row(
-        Modifier.fillMaxWidth().height(64.dp).glassPiece(shape).pressScale(0.98f).clickable(onClick = onClick).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GlassBadge(glyph)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Lbl(name, size = 15.sp, weight = FontWeight.Medium)
-            Lbl(state, size = 12.sp, color = pal.sub)
-        }
-        Glyph("north_east", size = 16.dp, color = pal.sub)
-    }
-}
-
-/** Settings' glass: a touch more solid than the backdrop, with a crisp edge, so tiles and rows read as raised. */
-private fun Modifier.glassPiece(shape: Shape): Modifier = composed {
-    clip(shape).background(glass(0.09f)).border(1.dp, glass(0.17f), shape)
-}
-
-/** A bento tile: something live at the top, then its name and what it's set to. */
-@Composable
-private fun Tile(modifier: Modifier, name: String, state: String, onClick: () -> Unit, top: @Composable BoxScope.() -> Unit) {
-    val pal = LocalPal.current
-    Box(modifier.glassPiece(RoundedCornerShape(22.dp)).pressScale(0.97f).clickable(onClick = onClick).padding(14.dp)) {
-        Box(Modifier.align(Alignment.TopStart), content = top)
-        Glyph("north_east", Modifier.align(Alignment.TopEnd), size = 16.dp, color = pal.sub)
-        Column(Modifier.align(Alignment.BottomStart)) {
-            Lbl(name, size = 15.sp, weight = FontWeight.Medium)
-            Lbl(state, size = 12.sp, color = pal.sub)
-        }
-    }
-}
-
-@Composable
-private fun LookTile(st: HomeState, modifier: Modifier, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    val source = when (st.colourSource) {
-        0 -> "Samsung's colours"
-        1 -> "From your wallpaper"
-        else -> (swatches.firstOrNull { it.first == st.swatch }?.second ?: "Your") + " swatch"
-    }
-    Box(modifier.glassPiece(RoundedCornerShape(22.dp)).pressScale(0.97f).clickable(onClick = onClick).padding(14.dp)) {
-        Box(Modifier.align(Alignment.TopCenter)) { HomePreview(st, 84.dp) }
-        // The wallpaper changed outside Ninomae: pick it again for the glass.
-        if (st.glassStale) Dot(Modifier.align(Alignment.TopEnd))
-        Column(Modifier.align(Alignment.BottomStart)) {
-            Lbl("Look", size = 15.sp, weight = FontWeight.Medium)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(9.dp).clip(CircleShape).background(pal.acc))
-                Spacer(Modifier.width(5.dp))
-                Lbl(source + when (st.iconStyle) { 1 -> " · themed"; 2 -> " · coloured"; else -> "" }, size = 12.sp, color = pal.sub)
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeTile(st: HomeState, compact: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    val cols = if (compact) GridSize.coverCols else GridSize.innerCols
-    val rows = if (compact) GridSize.coverRows else GridSize.innerRows
-    Tile(modifier, "Home screen", "$cols × $rows" + if (st.labels) " · names on" else "", onClick) {
-        MiniGrid(minOf(cols, 6), 3, 12.dp, lit = setOf(1, 7, 14), pal.acc)
-    }
-}
-
-@Composable
-private fun MiniGrid(cols: Int, rows: Int, cell: Dp, lit: Set<Int>, on: Color) {
-    Column(verticalArrangement = Arrangement.spacedBy(cell / 3)) {
-        repeat(rows) { r ->
-            Row(horizontalArrangement = Arrangement.spacedBy(cell / 3)) {
-                repeat(cols) { c ->
-                    Box(Modifier.size(cell).clip(RoundedCornerShape(cell * 0.3f)).background(if (r * cols + c in lit) on else glass(0.14f)))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GesturesTile(st: HomeState, modifier: Modifier, onClick: () -> Unit) {
-    val down = when (st.swipeDown) { 0 -> "deck"; 1 -> "Samsung"; else -> null }
-    val state = listOfNotNull("Drawer", down, if (st.doubleTapLock) "lock" else null).joinToString(" · ")
-    Tile(modifier, "Gestures", state, onClick) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("swipe_up", "swipe_down", "touch_app").forEach { GlassBadge(it, 30.dp) }
-        }
-    }
-}
-
-@Composable
-private fun GlanceTile(st: HomeState, modifier: Modifier, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    val ev = Glance.event
-    val w = Glance.weather
-    val state = listOfNotNull(if (st.glanceCalendar) "Calendar" else null, if (st.glanceWeather) "weather" else null)
-        .joinToString(" + ").ifEmpty { "Off" }
-    Tile(modifier, "At a glance", state, onClick) {
-        when {
-            ev != null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(4.dp, 30.dp).clip(RoundedCornerShape(2.dp)).background(pal.acc))
-                Spacer(Modifier.width(8.dp))
-                Column { Lbl(ev.title, Modifier.width(110.dp), size = 13.sp); Lbl(ev.whenText, size = 12.sp, color = pal.sub) }
-            }
-            w != null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Glyph(w.glyph, size = 22.dp, color = pal.acc)
-                Spacer(Modifier.width(6.dp))
-                Title(w.temp, size = 18.sp)
-            }
-            else -> Lbl("Nothing soon", size = 13.sp, color = pal.sub)
         }
     }
 }
@@ -422,79 +247,75 @@ private fun GlanceTile(st: HomeState, modifier: Modifier, onClick: () -> Unit) {
 // ---------------------------------------------------------------- pages
 
 @Composable
-private fun PageBody(st: HomeState, ui: Ui, p: String) {
+private fun Page(st: HomeState, ui: Ui, p: String, back: () -> Unit) {
     val ctx = LocalContext.current
-    when (p) {
-        "look" -> LookPage(st, ui)
-        "home" -> HomePage(st, ui)
-        "gestures" -> Rows(
-            { Row3("swipe_down", "Swipe down on the cover", "On an empty spot of the home screen", wide = true) { Segs(listOf("Deck", "Samsung", "Off"), st.swipeDown) { st.updateSwipeDown(true, it) } } },
-            { Row3("swipe_down", "Swipe down on the inner screen", "The bar's status pieces open the deck too", wide = true) { Segs(listOf("Deck", "Samsung", "Off"), st.swipeDownInner) { st.updateSwipeDown(false, it) } } },
-            { Row3("swipe_up", "Swipe up", "Opens all apps, following your finger. Swipe down there to close") {} },
-            { Row3("touch_app", "Double-tap to lock", "Uses accessibility") { GSwitch(st.doubleTapLock) { st.updateDoubleTapLock(!st.doubleTapLock) } } },
-        )
-        "edge" -> EdgePage(st)
-        "photos" -> PhotosPage(st)
-        "search" -> Rows(
-            { Row3("calculate", "Sums and conversions", "Type 12*7, 15% of 80, or 5 km to mi") {} },
-            {
-                Row3("person_search", "Contacts", if (Search.canReadContacts(ctx)) "Call or text from search" else "Needs permission to read contacts") {
-                    if (st.searchContacts && !Search.canReadContacts(ctx)) GPill("Allow", accent = true) { ui.askPermissions(arrayOf(Manifest.permission.READ_CONTACTS)) }
-                    else GSwitch(st.searchContacts) { st.updateSearchContacts(!st.searchContacts) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(start = 12.dp, top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Tap("arrow_back", size = 24.dp, color = LocalPal.current.fg, onClick = back)
+            Spacer(Modifier.width(8.dp))
+            Lbl(CATS.first { it.id == p }.title, size = 28.sp, weight = FontWeight.SemiBold)
+        }
+        when (p) {
+            "look" -> LookPreview(st)
+            "home" -> GridPreview(st)
+            "glance" -> GlancePreview(st)
+            "edge" -> EdgePreview(st)
+            "bar" -> BarPreview(st)
+            // Only once there's a picture to show.
+            "photos" -> if (Photos.configured(st) && Photos.photos.isNotEmpty())
+                PhotoWidget(st, ui, Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(PREVIEW_H + 40.dp).untouched())
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().fadeEnds().verticalScroll(rememberScrollState()).padding(top = 12.dp, bottom = 24.dp)) {
+            when (p) {
+                "look" -> LookPage(st, ui)
+                "home" -> HomePage(st, ui)
+                "edge" -> EdgePage(st)
+                "photos" -> PhotosPage(st)
+                "gestures" -> {
+                    Titled("Swipe down on the cover") { Choice(listOf("Controls", "Samsung", "Off"), st.swipeDown) { st.updateSwipeDown(true, it) } }
+                    Titled("Swipe down on the inner screen") { Choice(listOf("Controls", "Samsung", "Off"), st.swipeDownInner) { st.updateSwipeDown(false, it) } }
+                    Spacer(Modifier.height(8.dp))
+                    Line("swipe_up", "Swipe up") { Value("All apps") }
+                    Switch("touch_app", "Double-tap to lock", st.doubleTapLock, "Uses accessibility") { st.updateDoubleTapLock(!st.doubleTapLock) }
                 }
-            },
-            {
-                Row3("event", "Calendar", if (Search.canReadCalendar(ctx)) "Your events, a month back to a year ahead" else "Needs permission to read your calendar") {
-                    if (st.searchCalendar && !Search.canReadCalendar(ctx)) GPill("Allow", accent = true) { ui.askPermissions(arrayOf(Manifest.permission.READ_CALENDAR)) }
-                    else GSwitch(st.searchCalendar) { st.updateSearchCalendar(!st.searchCalendar) }
+                "search" -> {
+                    Line("calculate", "Sums and conversions", "12*7, 15% of 80, 5 km to mi") { Value("Always on") }
+                    Asking("person_search", "Contacts", "Call or text from search", st.searchContacts, Search.canReadContacts(ctx), { ui.askPermissions(arrayOf(Manifest.permission.READ_CONTACTS)) }) { st.updateSearchContacts(!st.searchContacts) }
+                    Asking("event", "Calendar", "A month back to a year ahead", st.searchCalendar, Search.canReadCalendar(ctx), { ui.askPermissions(arrayOf(Manifest.permission.READ_CALENDAR)) }) { st.updateSearchCalendar(!st.searchCalendar) }
+                    Asking("description", "Files", "By name, newest first", st.searchFiles, Search.canReadFiles(), { Search.allowFiles(ctx) }) { st.updateSearchFiles(!st.searchFiles) }
+                    Line("settings", "Android settings") { Value("Always on") }
+                    Line("travel_explore", "Web and Play Store") { Value("Always on") }
                 }
-            },
-            {
-                Row3("description", "Files", if (Search.canReadFiles()) "Files on the phone, by name, newest first" else "Needs All files access") {
-                    if (st.searchFiles && !Search.canReadFiles()) GPill("Allow", accent = true) { Search.allowFiles(ctx) }
-                    else GSwitch(st.searchFiles) { st.updateSearchFiles(!st.searchFiles) }
-                }
-            },
-            { Row3("settings", "Android settings", "Wi-Fi, battery, storage and more, by name") {} },
-            { Row3("travel_explore", "The web and the Play Store", "At the end of every search") {} },
-        )
-        "glance" -> Rows(
-            {
-                val can = Glance.has(ctx, Manifest.permission.READ_CALENDAR)
-                Row3("event", "Next event", if (can) "Under the clock, for the next 24 hours" else "Needs permission to read your calendar") {
-                    if (st.glanceCalendar && !can) GPill("Allow", accent = true) { ui.askPermissions(arrayOf(Manifest.permission.READ_CALENDAR)) }
-                    else GSwitch(st.glanceCalendar) { st.updateGlance(!st.glanceCalendar, st.glanceWeather) }
-                }
-            },
-            {
-                Row3("partly_cloudy_day", "Weather", "Sends your rough location (about 1 km) to Open-Meteo every 30 minutes") {
-                    GSwitch(st.glanceWeather) {
+                "glance" -> {
+                    Asking("event", "Next event", "The next 24 hours", st.glanceCalendar, Glance.has(ctx, Manifest.permission.READ_CALENDAR), { ui.askPermissions(arrayOf(Manifest.permission.READ_CALENDAR)) }) { st.updateGlance(!st.glanceCalendar, st.glanceWeather) }
+                    Switch("partly_cloudy_day", "Weather", st.glanceWeather, "Sends your rough location, about 1 km, to Open-Meteo every 30 minutes") {
                         val on = !st.glanceWeather
                         st.updateGlance(st.glanceCalendar, on)
                         if (on && !Glance.has(ctx, Manifest.permission.ACCESS_COARSE_LOCATION)) ui.askPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION))
                     }
                 }
-            },
-        )
-        "bar" -> Rows(
-            { Row3("smartphone", "Cover screen", "Ninomae's bar, or Samsung's like in your apps", wide = true) { Segs(listOf("Ninomae", "Samsung"), if (st.barCover) 0 else 1) { st.updateBar(true, it == 0) } } },
-            { Row3("tablet", "Inner screen", "Ninomae's bar holds your pairs and the player", wide = true) { Segs(listOf("Ninomae", "Samsung"), if (st.barInner) 0 else 1) { st.updateBar(false, it == 0) } } },
-        )
-        "hidden" -> {
-            val hidden = st.hidden.mapNotNull { st.app(it) }
-            if (hidden.isEmpty()) Rows({ Row3("visibility", "Nothing hidden", "Hold an app and pick Hide to tuck it away") {} })
-            else Rows(*hidden.map { app -> @Composable { AppRow(app) { GPill("Show") { st.setHidden(app.key, false) } } } }.toTypedArray())
+                "bar" -> {
+                    Titled("Cover screen") { Choice(listOf("Ninomae", "Samsung"), if (st.barCover) 0 else 1) { st.updateBar(true, it == 0) } }
+                    Titled("Inner screen") { Choice(listOf("Ninomae", "Samsung"), if (st.barInner) 0 else 1) { st.updateBar(false, it == 0) } }
+                    Note("On the inner screen Ninomae's bar holds your pairs and the player.")
+                }
+                "hidden" -> {
+                    val hidden = st.hidden.mapNotNull { st.app(it) }
+                    if (hidden.isEmpty()) Note("Nothing hidden. Hold an app and pick Hide to keep it out of the drawer and search.")
+                    hidden.forEach { app -> AppLine(app) { Word("Show") { st.setHidden(app.key, false) } } }
+                }
+                "access" -> {
+                    Access("home", "Home app", "Needed for app shortcuts", st.isDefaultHome) { Actions.homeSettings(ctx) }
+                    Access("notifications", "Notification access", "Notifications, dots and the player", st.notifAccess) { Actions.openListenerSettings(ctx) }
+                    Access("splitscreen_left", "Accessibility", "Split screen, pairs, lock, screenshot, power menu", st.a11yOn) { Actions.openAccessibility(ctx) }
+                    Access("brightness_6", "Change system settings", "Brightness and auto-rotate", st.canWrite) { Actions.openWriteSettings(ctx) }
+                }
+                "backup" -> {
+                    Act("save", "Save a backup", "Your layout, dock, pairs, folders and settings, as a file", "Save") { ui.backup() }
+                    Act("settings_backup_restore", "Restore one", "Widgets come back only on this phone", "Open") { ui.restore() }
+                }
+            }
         }
-        "access" -> Rows(
-            { Access("home", "Home app", "Ninomae as your home screen, needed for app shortcuts", st.isDefaultHome) { Actions.homeSettings(ctx) } },
-            { Access("notifications", "Notification access", "Notifications, dots and the player", st.notifAccess) { Actions.openListenerSettings(ctx) } },
-            { Access("splitscreen_left", "Accessibility", "Split screen, pairs, lock, screenshot, power menu", st.a11yOn) { Actions.openAccessibility(ctx) } },
-            { Access("brightness_6", "Change system settings", "Brightness and auto-rotate", st.canWrite) { Actions.openWriteSettings(ctx) } },
-        )
-        "backup" -> Rows(
-            { Row3("save", "Save a backup", "Your layout, dock, pairs, folders and settings, as a file") { GPill("Save", accent = true) { ui.backup() } } },
-            { Row3("settings_backup_restore", "Restore", "Widgets come back only on this phone") { GPill("Open") { ui.restore() } } },
-        )
     }
 }
 
@@ -503,481 +324,158 @@ private fun LookPage(st: HomeState, ui: Ui) {
     val pal = LocalPal.current
     val ctx = LocalContext.current
     val packs = remember { Icons.packs(ctx) }
-    val choices = listOf<IconPack?>(null) + packs
     val shared = remember(st.colourSource) { wallpaperSeed(ctx) != null }
-    // L1: your home in miniature on top, drawn with the choices below, so every pick shows straight away.
-    LookPreview(st)
-    Spacer(Modifier.height(8.dp))
-    Rows(
-        // Colours: where they come from, and the swatches.
-        {
-            Column(Modifier.fillMaxWidth().glassPiece(LocalRowShape.current).padding(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    GlassBadge("palette", 32.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Lbl("Colours", size = 15.sp, weight = FontWeight.Medium)
-                        Lbl(
-                            when {
-                                st.colourSource == 0 -> "Samsung's palette, the same as your other apps"
-                                st.colourSource == 1 && (shared || st.wallSeed != 0) -> "Worked out from your wallpaper"
-                                st.colourSource == 1 -> "Pick your wallpaper above to take its colours. Until then, your swatch"
-                                else -> "Your swatch, whatever the wallpaper"
-                            },
-                            size = 12.sp, color = pal.sub, maxLines = 3,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                FullSegs(listOf("Wallpaper", "Swatch", "Samsung"), listOf(1, 2, 0).indexOf(st.colourSource)) { st.updateColourSource(listOf(1, 2, 0)[it]) }
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    swatches.forEach { (c, _) ->
-                        val on = st.swatch == c && st.colourSource == 2
-                        Box(
-                            Modifier.size(30.dp).clip(CircleShape).background(Color(c))
-                                .then(if (on) Modifier.border(3.dp, pal.fg, CircleShape) else Modifier)
-                                .clickable { st.updateSwatch(c); st.updateColourSource(2) },
-                        )
-                    }
-                }
+    Titled("Colours") {
+        Choice(listOf("Wallpaper", "Swatch", "Samsung"), listOf(1, 2, 0).indexOf(st.colourSource)) { st.updateColourSource(listOf(1, 2, 0)[it]) }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.SpaceBetween) {
+            swatches.forEach { (c, _) ->
+                // A ring round the one in use.
+                val on = st.swatch == c && st.colourSource == 2
+                Box(
+                    Modifier.size(38.dp).clip(CircleShape).then(if (on) Modifier.border(2.dp, pal.fg, CircleShape) else Modifier)
+                        .clickable { st.updateSwatch(c); st.updateColourSource(2) }.padding(5.dp).clip(CircleShape).background(Color(c)),
+                )
             }
-        },
-        // App icons: the style and the shape, both shown in the preview above.
-        {
-            Column(Modifier.fillMaxWidth().glassPiece(LocalRowShape.current).padding(12.dp)) {
-                Lbl("App icons", Modifier.padding(start = 2.dp, bottom = 10.dp), size = 15.sp, weight = FontWeight.Medium)
-                FullSegs(listOf("Original", "Themed", "Coloured"), st.iconStyle) { st.updateIcons(it, st.iconPack) }
-                Spacer(Modifier.height(6.dp))
-                FullSegs(listOf("Squircle", "Circle", "Rounded", "Square"), st.iconShape) { st.updateIconShape(it) }
+        }
+        if (st.colourSource == 1 && !shared && st.wallSeed == 0) {
+            Spacer(Modifier.height(8.dp))
+            Lbl("Pick your wallpaper below to take its colours. Until then it's your swatch.", size = 13.sp, color = pal.sub, maxLines = 3)
+        }
+    }
+    Titled("App icons") {
+        Choice(listOf("Original", "Themed", "Coloured"), st.iconStyle) { st.updateIcons(it, st.iconPack) }
+        Spacer(Modifier.height(8.dp))
+        Choice(listOf("Squircle", "Circle", "Rounded", "Square"), st.iconShape) { st.updateIconShape(it) }
+    }
+    Titled("Glass") {
+        Choice(listOf("Light", "Medium", "Heavy"), st.glassFrost) { st.updateGlassFrost(it) }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Lbl("Tint", Modifier.padding(start = 4.dp).width(48.dp), size = 15.sp)
+            // 0.5× (lighter) to 1.6× (darker) the designed wash; 1 sits near the middle.
+            val f = ((st.glassTint - 0.5f) / 1.1f).coerceIn(0f, 1f)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().slideToSet { v -> st.updateGlassTint(0.5f + 1.1f * v) }, contentAlignment = Alignment.CenterStart) {
+                val knob = 20.dp
+                val x = (maxWidth - knob) * f
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(pal.fg.copy(alpha = 0.16f)))
+                Box(Modifier.width(x + knob / 2).height(6.dp).clip(CircleShape).background(pal.acc))
+                Box(Modifier.offset(x = x).size(knob).clip(CircleShape).background(pal.fg))
             }
+            Word("Reset") { st.updateGlassTint(1f) }
+        }
+        if (st.glassFrost == 0 && !Glass.canLighten(ctx)) Lbl("Light shows once the wallpaper is picked here again.", size = 13.sp, color = pal.sub, maxLines = 2)
+    }
+    Spacer(Modifier.height(6.dp))
+    Act(
+        "wallpaper", "Wallpaper",
+        when {
+            st.glass != null -> ""
+            st.glassStale -> "It changed outside Ninomae. Pick it here again to frost the glass"
+            else -> "Samsung won't share yours. Pick it here and the glass frosts it"
         },
-        // Glass: how frosted, and how dark. This page sits on the glass, so it shows the change as you go.
-        {
-            Column(Modifier.fillMaxWidth().glassPiece(LocalRowShape.current).padding(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    GlassBadge("blur_on", 32.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Lbl("Glass", size = 15.sp, weight = FontWeight.Medium)
-                        Lbl("This page sits on it, so you see the change as you go", size = 12.sp, color = pal.sub)
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Lbl("Frost", Modifier.weight(1f), size = 14.sp)
-                    Segs(listOf("Light", "Medium", "Heavy"), st.glassFrost) { st.updateGlassFrost(it) }
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Lbl("Tint", Modifier.width(56.dp), size = 14.sp)
-                    // 0.5× (lighter) to 1.6× (darker) the designed wash; 1 sits a third of the way along.
-                    val f = ((st.glassTint - 0.5f) / 1.1f).coerceIn(0f, 1f)
-                    Box(
-                        Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(14.dp)).background(glass(0.10f))
-                            .slideToSet { v -> st.updateGlassTint(0.5f + 1.1f * v) },
-                    ) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(f.coerceAtLeast(0.08f)).clip(RoundedCornerShape(14.dp)).background(pal.acc))
-                        Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Lbl("Lighter", Modifier.weight(1f), size = 11.sp, color = if (f > 0.2f) pal.ink else pal.sub)
-                            Lbl("Darker", size = 12.sp, color = pal.sub)
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    GPill("Reset") { st.updateGlassTint(1f) }
-                }
-                if (st.glassFrost == 0 && !Glass.canLighten(LocalContext.current)) {
-                    Spacer(Modifier.height(8.dp))
-                    Lbl("Light shows once the wallpaper is picked here again (above)", size = 12.sp, color = pal.sub, maxLines = 2)
-                }
-            }
-        },
-        {
-            Row3(
-                "wallpaper", "Wallpaper",
-                when {
-                    st.glass != null -> "The drawer and settings frost it"
-                    st.glassStale -> "It changed outside Ninomae. Pick it here again to frost the glass"
-                    else -> "Samsung won't share yours. Pick it here and the glass frosts it"
-                },
-            ) { GPill(if (st.glass != null) "Change" else "Pick", glyph = "image", accent = true) { ui.pickWallpaper() } }
-        },
-        { Row3("style", "Icon pack", if (packs.isEmpty()) "Install one from the Play Store and it shows here" else "Apps it doesn't cover keep their own icon") {} },
-        *choices.map { p ->
-            @Composable {
-                val chosen = st.iconPack == p?.pkg
+        if (st.glass != null) "Change" else "Pick",
+    ) { ui.pickWallpaper() }
+    // Packs open under their line.
+    var showPacks by remember { mutableStateOf(false) }
+    val chosen = packs.firstOrNull { it.pkg == st.iconPack }
+    if (packs.isEmpty()) Line("style", "Icon pack", "Install one from the Play Store and it shows here") { Value("None") }
+    else Line("style", "Icon pack", onClick = { showPacks = !showPacks }) {
+        Value(chosen?.label ?: "None")
+        Spacer(Modifier.width(6.dp))
+        Glyph(if (showPacks) "expand_less" else "expand_more", size = 20.dp, color = pal.sub)
+    }
+    AnimatedVisibility(showPacks) {
+        Column {
+            (listOf<IconPack?>(null) + packs).forEach { p ->
+                val on = st.iconPack == p?.pkg
                 Row(
-                    Modifier.fillMaxWidth().height(52.dp).glassPiece(LocalRowShape.current).clickable { st.updateIcons(st.iconStyle, p?.pkg) }
-                        .padding(start = 64.dp, end = 16.dp),
+                    Modifier.fillMaxWidth().height(44.dp).quietTap { st.updateIcons(st.iconStyle, p?.pkg) }.padding(start = PAD + 40.dp, end = PAD),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Lbl(p?.label ?: "None, the apps' own", Modifier.weight(1f), color = if (chosen) pal.acc else pal.fg)
-                    Radio(chosen)
+                    Lbl(p?.label ?: "None, the apps' own", Modifier.weight(1f), size = 15.sp, color = if (on) pal.fg else pal.sub)
+                    if (on) Glyph("check", size = 20.dp, color = pal.acc)
                 }
             }
-        }.toTypedArray(),
-    )
+        }
+    }
 }
 
 @Composable
 private fun HomePage(st: HomeState, ui: Ui) {
     val pal = LocalPal.current
-    Rows(
-        // Both grids at a glance, then their sizes.
-        {
-            Row(Modifier.fillMaxWidth().glassPiece(LocalRowShape.current).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                listOf(Triple("Cover", GridSize.coverCols, GridSize.coverRows), Triple("Inner", GridSize.innerCols, GridSize.innerRows)).forEach { (name, c, r) ->
-                    Column {
-                        MiniGrid(c, r, if (c > 6) 9.dp else 12.dp, lit = setOf(0, c + 2, 2 * c + 1), pal.acc)
-                        Spacer(Modifier.height(8.dp))
-                        Lbl(name, size = 13.sp, weight = FontWeight.Medium)
-                        Lbl("$c × $r", size = 12.sp, color = pal.sub)
-                    }
-                }
-            }
-        },
-        { Row3("grid_view", "Cover grid, across", "") { Segs(listOf("4", "5"), GridSize.coverCols - 4) { st.updateGrid(1, 4 + it, GridSize.coverRows) } } },
-        { Row3("table_rows", "Cover grid, down", "") { Segs(listOf("5", "6", "7"), GridSize.coverRows - 5) { st.updateGrid(1, GridSize.coverCols, 5 + it) } } },
-        { Row3("grid_view", "Inner grid, across", "", wide = true) { Segs(listOf("6", "7", "8", "9"), GridSize.innerCols - 6) { st.updateGrid(0, 6 + it, GridSize.innerRows) } } },
-        { Row3("table_rows", "Inner grid, down", "") { Segs(listOf("4", "5", "6"), GridSize.innerRows - 4) { st.updateGrid(0, GridSize.innerCols, 4 + it) } } },
-        {
-            Row3("person", "Your name", "Shown in the greeting") {
-                Box(
-                    Modifier.width(130.dp).height(36.dp).clip(RoundedCornerShape(18.dp)).background(glass(0.12f)).padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    BasicTextField(
-                        st.name, { st.updateName(it.take(20)) }, Modifier.fillMaxWidth(), singleLine = true,
-                        textStyle = TextStyle(color = pal.fg, fontSize = 14.sp, fontFamily = Sans),
-                        cursorBrush = SolidColor(pal.acc),
-                        decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (st.name.isEmpty()) Lbl("Name", size = 14.sp, color = pal.dim); inner() } },
-                    )
-                }
-            }
-        },
-        { Row3("label", "App names", "Under icons on the home screen") { GSwitch(st.labels) { st.updateLabels(!st.labels) } } },
-        { Row3("circle_notifications", "Notification dots", "On apps with notifications") { GSwitch(st.dots) { st.updateDots(!st.dots) } } },
-        { Row3("view_agenda", "Widgets page", "Left of your first page: today, then your widgets") { GSwitch(st.feedOn) { st.updateFeedOn(!st.feedOn) } } },
-        { Row3("history", "Recent apps in the dock", "The dock's middle piece, inner screen") { GSwitch(st.dockRecentsOn) { st.updateDockRecents(!st.dockRecentsOn) } } },
-        { Row3("lock", "Lock the layout", "Nothing moves or gets removed until you unlock it") { GSwitch(st.locked) { st.updateLocked(!st.locked) } } },
-        { Row3("edit", "Edit the home screen", "Or hold an empty spot") { GPill("Edit") { ui.close(); ui.editing = true } } },
-    )
-}
-
-// ---------------------------------------------------------------- rows and controls
-
-private val LocalRowShape = androidx.compose.runtime.compositionLocalOf<Shape> { RoundedCornerShape(6.dp) }
-
-/** Rows joined into one block: big corners at its ends, small ones between. */
-@Composable
-private fun Rows(vararg rows: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        rows.forEachIndexed { i, r ->
-            val top = if (i == 0) 22.dp else 6.dp
-            val end = if (i == rows.lastIndex) 22.dp else 6.dp
-            CompositionLocalProvider(LocalRowShape provides corners(top, top, end, end)) { r() }
-        }
-    }
-}
-
-/** A settings row. [wide] controls (several choices) sit under the text so it never gets squeezed. */
-@Composable
-private fun Row3(glyph: String, title: String, sub: String, wide: Boolean = false, trailing: @Composable () -> Unit) {
-    val pal = LocalPal.current
-    Column(Modifier.fillMaxWidth().heightIn(min = 68.dp).glassPiece(LocalRowShape.current).padding(horizontal = 12.dp, vertical = 14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            GlassBadge(glyph)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Lbl(title, size = 15.sp, weight = FontWeight.Medium)
-                if (sub.isNotEmpty()) Lbl(sub, size = 12.sp, color = pal.sub, maxLines = 3)
-            }
-            if (!wide) {
-                Spacer(Modifier.width(10.dp))
-                trailing()
-            }
-        }
-        if (wide) {
-            Spacer(Modifier.height(10.dp))
-            Box(Modifier.padding(start = 50.dp)) { trailing() }
-        }
-    }
-}
-
-/** A row that opens a page (search results). */
-@Composable
-private fun NavRow(glyph: String, title: String, sub: String, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    Row(
-        Modifier.fillMaxWidth().height(64.dp).glassPiece(LocalRowShape.current).clickable(onClick = onClick).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GlassBadge(glyph)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Lbl(title, size = 15.sp, weight = FontWeight.Medium)
-            Lbl(sub, size = 12.sp, color = pal.sub)
-        }
-        Glyph("chevron_right", size = 20.dp, color = pal.sub)
-    }
-}
-
-@Composable
-private fun AppRow(app: AppEntry, trailing: @Composable () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().height(60.dp).glassPiece(LocalRowShape.current).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GlassIcon(app, 36.dp)
-        Spacer(Modifier.width(12.dp))
-        Lbl(app.label, Modifier.weight(1f))
-        trailing()
-    }
-}
-
-@Composable
-private fun Access(glyph: String, title: String, sub: String, granted: Boolean, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    Row3(glyph, title, sub) {
-        if (granted) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Glyph("check_circle", size = 18.dp, color = pal.acc, fill = true)
-                Spacer(Modifier.width(6.dp))
-                Lbl("On", size = 13.sp, color = pal.acc)
-            }
-        } else GPill("Allow", accent = true, onClick = onClick)
-    }
-}
-
-/** Choices as joined pills: round at the ends, the chosen one in the accent. */
-/** Look's preview: your wallpaper with the clock and your dock on it, in the icon style and shape picked below. */
-@Composable
-private fun LookPreview(st: HomeState) {
-    val pal = LocalPal.current
-    val pic = st.wallPreview ?: st.glass
-    val shape = RoundedCornerShape(26.dp)
-    val now = remember { System.currentTimeMillis() }
-    Box(Modifier.fillMaxWidth().height(210.dp).clip(shape).background(pal.l0).border(1.dp, glass(0.2f), shape)) {
-        if (pic != null) Image(
-            pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-            alignment = androidx.compose.ui.BiasAlignment(0f, -0.35f), filterQuality = FilterQuality.High,
+    GridLine("Cover", 4..5, GridSize.coverCols, 5..7, GridSize.coverRows) { c, r -> st.updateGrid(1, c, r) }
+    GridLine("Inner", 6..9, GridSize.innerCols, 4..6, GridSize.innerRows) { c, r -> st.updateGrid(0, c, r) }
+    Spacer(Modifier.height(6.dp))
+    Switch("schedule", "Clock drawer", st.clockDrawer, "On the cover") { st.updateClockDrawer(!st.clockDrawer) }
+    Switch("label", "App names", st.labels) { st.updateLabels(!st.labels) }
+    Switch("circle_notifications", "Notification dots", st.dots) { st.updateDots(!st.dots) }
+    Switch("view_agenda", "Widgets page", st.feedOn, "Left of your first page, hold it to edit") { st.updateFeedOn(!st.feedOn) }
+    Switch("history", "Recent apps in the dock", st.dockRecentsOn, "On the inner screen") { st.updateDockRecents(!st.dockRecentsOn) }
+    Switch("lock", "Lock the layout", st.locked) { st.updateLocked(!st.locked) }
+    Line("person", "Your name") {
+        BasicTextField(
+            st.name, { st.updateName(it.take(20)) }, Modifier.width(150.dp), singleLine = true,
+            textStyle = TextStyle(color = pal.acc, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, fontFamily = Sans, textAlign = TextAlign.End),
+            cursorBrush = SolidColor(pal.acc),
+            decorationBox = { inner -> Box(contentAlignment = Alignment.CenterEnd) { if (st.name.isEmpty()) Lbl("Add", size = 15.sp, color = pal.acc, weight = FontWeight.SemiBold); inner() } },
         )
-        Column(
-            Modifier.align(Alignment.TopCenter).padding(top = 16.dp).clip(RoundedCornerShape(20.dp))
-                .background(pal.l0.copy(alpha = 0.6f)).border(1.dp, glass(0.16f), RoundedCornerShape(20.dp))
-                .padding(horizontal = 22.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Title(clockText(java.time.LocalDateTime.now()), size = 38.sp)
-            Lbl(android.text.format.DateFormat.format("EEE d MMM", now).toString(), size = 12.sp, color = pal.sub)
-        }
-        Row(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp).clip(RoundedCornerShape(22.dp))
-                .background(pal.l0.copy(alpha = 0.75f)).border(1.dp, glass(0.20f), RoundedCornerShape(22.dp)).padding(7.dp),
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            st.pinned.take(4).mapNotNull { st.app(it) }.forEach { GlassIcon(it, 44.dp) }
-            Box(Modifier.size(1.dp, 28.dp).background(glass(0.2f)))
-            Box(Modifier.size(44.dp).clip(iconShape(44.dp)).background(pal.acc), contentAlignment = Alignment.Center) {
-                Glyph("apps", size = 22.dp, color = pal.ink)
-            }
-        }
     }
+    Act("edit", "Edit the home screen", "Or hold an empty spot", "Edit") { ui.close(); ui.editing = true }
 }
 
-/** Segments sharing the full width, for choices that sit on their own line. */
+/** A screen's grid: how many across, then how many down. */
 @Composable
-private fun FullSegs(options: List<String>, chosen: Int, onPick: (Int) -> Unit) {
-    val pal = LocalPal.current
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        options.forEachIndexed { i, o ->
-            val l = if (i == 0) 18.dp else 6.dp
-            val r = if (i == options.lastIndex) 18.dp else 6.dp
-            val on = i == chosen
-            Box(
-                Modifier.weight(1f).height(38.dp).clip(corners(l, r, r, l)).background(if (on) pal.acc else glass(0.12f)).clickable { onPick(i) },
-                contentAlignment = Alignment.Center,
-            ) { Lbl(o, size = 13.sp, color = if (on) pal.ink else pal.fg, weight = if (on) FontWeight.SemiBold else FontWeight.Normal) }
-        }
+private fun GridLine(name: String, across: IntRange, cols: Int, down: IntRange, rows: Int, onPick: (Int, Int) -> Unit) {
+    val cell = 33.dp
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = PAD), verticalAlignment = Alignment.CenterVertically) {
+        Lbl(name, Modifier.weight(1f), size = 16.sp, weight = FontWeight.Medium)
+        Choice(across.map { "$it" }, cols - across.first, Modifier.width(cell * across.count() + 8.dp)) { onPick(across.first + it, rows) }
+        Lbl("×", Modifier.padding(horizontal = 7.dp), size = 14.sp, color = LocalPal.current.sub)
+        Choice(down.map { "$it" }, rows - down.first, Modifier.width(cell * down.count() + 8.dp)) { onPick(cols, down.first + it) }
     }
 }
 
-@Composable
-private fun Segs(options: List<String>, chosen: Int, onPick: (Int) -> Unit) {
-    val pal = LocalPal.current
-    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        options.forEachIndexed { i, o ->
-            val l = if (i == 0) 18.dp else 6.dp
-            val r = if (i == options.lastIndex) 18.dp else 6.dp
-            val on = i == chosen
-            Box(
-                Modifier.height(36.dp).clip(corners(l, r, r, l)).background(if (on) pal.acc else glass(0.12f))
-                    .clickable { onPick(i) }.padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center,
-            ) { Lbl(o, size = 13.sp, color = if (on) pal.ink else pal.fg, weight = if (on) FontWeight.SemiBold else FontWeight.Normal) }
-        }
-    }
-}
-
-@Composable
-private fun GSwitch(on: Boolean, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    val x by animateDpAsState(if (on) 22.dp else 4.dp, label = "switch")
-    Box(Modifier.size(46.dp, 28.dp).clip(CircleShape).background(if (on) pal.acc else glass(0.14f)).clickable(onClick = onClick)) {
-        Box(Modifier.offset(x = x, y = 4.dp).size(20.dp).clip(CircleShape).background(if (on) pal.ink else pal.sub))
-    }
-}
-
-@Composable
-private fun GPill(text: String, glyph: String? = null, accent: Boolean = false, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    Row(
-        Modifier.height(38.dp).clip(RoundedCornerShape(19.dp)).background(if (accent) pal.acc else glass(0.12f))
-            .clickable(onClick = onClick).padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (glyph != null) {
-            Glyph(glyph, size = 17.dp, color = if (accent) pal.ink else pal.fg)
-            Spacer(Modifier.width(6.dp))
-        }
-        Lbl(text, size = 14.sp, color = if (accent) pal.ink else pal.fg, weight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun Radio(on: Boolean) {
-    val pal = LocalPal.current
-    Box(Modifier.size(20.dp).clip(CircleShape).background(if (on) pal.acc else glass(0.14f)), contentAlignment = Alignment.Center) {
-        if (on) Box(Modifier.size(8.dp).clip(CircleShape).background(pal.ink))
-    }
-}
-
-/**
- * The edge sidebar's own page: a preview with the switch, which side and where it opens, then its apps
- * (drag the handle to reorder, × to take one off) and Add apps, which opens a picker right here.
- */
+/** The edge sidebar's page: the switch, which side and where it opens, then its apps (drag the handle to reorder, × to take one off) and a picker. */
 @Composable
 private fun EdgePage(st: HomeState) {
     val pal = LocalPal.current
-    val density = LocalDensity.current
     var adding by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        // ---------- preview + switch ----------
-        Row(
-            Modifier.fillMaxWidth().glassPiece(corners(22.dp, 22.dp, 6.dp, 6.dp)).padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box {
-                HomePreview(st, 84.dp)
-                // The rail, in miniature, on its side of the little phone.
-                Column(
-                    Modifier.align(if (st.edgeRight) Alignment.CenterEnd else Alignment.CenterStart)
-                        .clip(if (st.edgeRight) corners(8.dp, 0.dp, 0.dp, 8.dp) else corners(0.dp, 8.dp, 8.dp, 0.dp))
-                        .background(pal.l0.copy(alpha = 0.85f)).padding(horizontal = 5.dp, vertical = 6.dp)
-                        .graphicsLayer { alpha = if (st.edgeOn) 1f else 0.35f },
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    repeat(5) { i -> Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(if (i == 2) pal.acc else pal.sub.copy(alpha = 0.6f))) }
-                }
-            }
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f)) {
-                Title("Slide up along the edge", size = 17.sp)
-                Spacer(Modifier.height(4.dp))
-                Lbl("Glide onto an app and lift to open it. The ones near your finger swell, and its name shows beside the rail.", size = 12.sp, color = pal.sub, maxLines = 4)
-                Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Lbl(if (st.edgeOn) "On" else "Off", Modifier.weight(1f), size = 14.sp)
-                    GSwitch(st.edgeOn) { st.updateEdgeOn(!st.edgeOn) }
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth().height(60.dp).glassPiece(RoundedCornerShape(6.dp)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Lbl("Side", Modifier.weight(1f), size = 15.sp)
-            Segs(listOf("Left", "Right"), if (st.edgeRight) 1 else 0) { st.updateEdgeRight(it == 1) }
-        }
-        Row(Modifier.fillMaxWidth().height(60.dp).glassPiece(corners(6.dp, 6.dp, 22.dp, 22.dp)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Lbl("Opens", Modifier.weight(1f), size = 15.sp)
-            Segs(listOf("At your thumb", "Middle"), if (st.edgeMiddle) 1 else 0) { st.updateEdgeMiddle(it == 1) }
-        }
+    Switch("view_sidebar", "Edge sidebar", st.edgeOn, "Slide up along the edge, glide onto an app and lift") { st.updateEdgeOn(!st.edgeOn) }
+    Titled("Side") { Choice(listOf("Left", "Right"), if (st.edgeRight) 1 else 0) { st.updateEdgeRight(it == 1) } }
+    Titled("Opens") { Choice(listOf("At your thumb", "In the middle"), if (st.edgeMiddle) 1 else 0) { st.updateEdgeMiddle(it == 1) } }
+    Spacer(Modifier.height(10.dp))
 
-        // ---------- its apps ----------
-        Row(Modifier.padding(start = 4.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
-            Title("Its apps", size = 18.sp)
-            Spacer(Modifier.width(10.dp))
-            Lbl("drag the handle to reorder", Modifier.padding(bottom = 2.dp), size = 12.5.sp, color = pal.sub)
-        }
-        val apps = st.edgeList()
-        val step = with(density) { (54.dp + 4.dp).toPx() }
-        var dragKey by remember { mutableStateOf<String?>(null) }
-        var dragY by remember { mutableFloatStateOf(0f) }
-        apps.forEachIndexed { i, app -> androidx.compose.runtime.key(app.key) {
-            val top = if (i == 0) 22.dp else 6.dp
-            val dragging = dragKey == app.key
-            Row(
-                Modifier.fillMaxWidth().height(54.dp)
-                    .zIndex(if (dragging) 1f else 0f)
-                    .graphicsLayer { if (dragging) { translationY = dragY; scaleX = 1.02f; scaleY = 1.02f } }
-                    .glassPiece(corners(top, top, 6.dp, 6.dp))
-                    .padding(end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier.size(44.dp, 54.dp).pointerInput(app.key) {
-                        detectVerticalDragGestures(
-                            onDragStart = { dragKey = app.key; dragY = 0f },
-                            onDragEnd = { dragKey = null; dragY = 0f },
-                            onDragCancel = { dragKey = null; dragY = 0f },
-                        ) { c, dy ->
-                            c.consume()
-                            dragY += dy
-                            // Past half a row: it swaps with its neighbour and the offset carries on from there.
-                            if (dragY > step / 2) { st.moveEdge(app.key, 1); dragY -= step }
-                            if (dragY < -step / 2) { st.moveEdge(app.key, -1); dragY += step }
-                        }
-                    },
-                    contentAlignment = Alignment.Center,
-                ) { Glyph("drag_indicator", size = 20.dp, color = if (dragging) pal.acc else pal.dim) }
-                GlassIcon(app, 34.dp)
-                Spacer(Modifier.width(12.dp))
-                Lbl(app.label, Modifier.weight(1f), size = 15.sp)
-                Box(Modifier.size(40.dp).clip(CircleShape).clickable { st.toggleEdge(app.key) }, contentAlignment = Alignment.Center) {
-                    Glyph("close", size = 18.dp, color = pal.sub)
-                }
-            }
-        } }
-        // ---------- add apps: a picker right here ----------
-        Row(
-            Modifier.fillMaxWidth().height(54.dp).glassPiece(corners(if (apps.isEmpty()) 22.dp else 6.dp, if (apps.isEmpty()) 22.dp else 6.dp, if (adding) 6.dp else 22.dp, if (adding) 6.dp else 22.dp))
-                .clickable { adding = !adding }.padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(34.dp).clip(RoundedCornerShape(12.dp)).background(pal.acc), contentAlignment = Alignment.Center) {
-                Glyph(if (adding) "check" else "add", size = 20.dp, color = pal.ink)
-            }
-            Spacer(Modifier.width(12.dp))
-            Lbl(if (adding) "Done" else "Add apps", Modifier.weight(1f), size = 15.sp)
-        }
-        if (adding) {
-            val all = remember(st.apps, st.hidden) { st.apps.filter { it.key !in st.hidden } }
-            Column(Modifier.fillMaxWidth().glassPiece(corners(6.dp, 6.dp, 22.dp, 22.dp)).padding(6.dp)) {
-                all.forEach { app ->
-                    val inside = st.isOnEdge(app.key)
-                    Row(
-                        Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(14.dp))
-                            .background(if (inside) pal.acc.copy(alpha = 0.14f) else Color.Transparent)
-                            .clickable { st.toggleEdge(app.key) }.padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        GlassIcon(app, 34.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Lbl(app.label, Modifier.weight(1f))
-                        Radio(inside)
+    val apps = st.edgeList()
+    val step = with(LocalDensity.current) { APP_H.toPx() }
+    var dragKey by remember { mutableStateOf<String?>(null) }
+    var dragY by remember { mutableFloatStateOf(0f) }
+    apps.forEach { app -> key(app.key) {
+        val dragging = dragKey == app.key
+        AppLine(app, Modifier.zIndex(if (dragging) 1f else 0f).graphicsLayer { if (dragging) { translationY = dragY; scaleX = 1.03f; scaleY = 1.03f } }) {
+            Tap("close", size = 18.dp) { st.toggleEdge(app.key) }
+            Box(
+                Modifier.size(40.dp, APP_H).pointerInput(app.key) {
+                    detectVerticalDragGestures(
+                        onDragStart = { dragKey = app.key; dragY = 0f },
+                        onDragEnd = { dragKey = null; dragY = 0f },
+                        onDragCancel = { dragKey = null; dragY = 0f },
+                    ) { c, dy ->
+                        c.consume()
+                        dragY += dy
+                        // Past half a line: it swaps with its neighbour and the offset carries on from there.
+                        if (dragY > step / 2) { st.moveEdge(app.key, 1); dragY -= step }
+                        if (dragY < -step / 2) { st.moveEdge(app.key, -1); dragY += step }
                     }
-                }
-            }
+                },
+                contentAlignment = Alignment.Center,
+            ) { Glyph("drag_handle", size = 21.dp, color = if (dragging) pal.acc else pal.sub) }
         }
+    } }
+    Line(if (adding) "check" else "add", if (adding) "Done" else "Add apps", color = pal.acc, onClick = { adding = !adding }) {}
+    if (adding) {
+        val all = remember(st.apps, st.hidden) { st.apps.filter { it.key !in st.hidden } }
+        all.forEach { app -> PickLine(app, st.isOnEdge(app.key)) { st.toggleEdge(app.key) } }
     }
 }
 
@@ -987,15 +485,15 @@ private fun EdgePage(st: HomeState) {
  */
 @Composable
 private fun PhotosPage(st: HomeState) {
-    val pal = LocalPal.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
     var url by remember { mutableStateOf(st.immichUrl) }
     var key by remember { mutableStateOf(st.immichKey) }
     var showKey by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
+    LaunchedEffect(st.immichMode) { Photos.refresh(st) }
     // Saved when you leave the page (not on every key), then the widget reloads.
-    androidx.compose.runtime.DisposableEffect(Unit) {
+    DisposableEffect(Unit) {
         onDispose { if (url.trim() != st.immichUrl || key.trim() != st.immichKey) st.updateImmich(url = url.trim(), key = key.trim()) }
     }
     fun test() {
@@ -1007,65 +505,256 @@ private fun PhotosPage(st: HomeState) {
             Photos.refresh(st, force = true)
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        PhotoField("dns", "Immich server", url, "https://photos.example.com", corners(22.dp, 22.dp, 6.dp, 6.dp), false, { url = it }) {}
-        PhotoField("key", "API key", key, "Paste the key you made in Immich", RoundedCornerShape(6.dp), !showKey, { key = it }) {
-            Box(Modifier.size(40.dp).clip(CircleShape).clickable { showKey = !showKey }, contentAlignment = Alignment.Center) {
-                Glyph(if (showKey) "visibility_off" else "visibility", size = 18.dp, color = pal.sub)
+    Field("link", "Immich server", url, "https://photos.example.com", false, { url = it }) {}
+    Field("key", "API key", key, "Paste the key you made in Immich", !showKey, { key = it }) {
+        Tap(if (showKey) "visibility_off" else "visibility") { showKey = !showKey }
+    }
+    val ok = status != null && !status!!.startsWith("Not connected")
+    Act(
+        if (ok) "check_circle" else if (status != null) "cloud_off" else "sync",
+        if (testing) "Checking…" else if (ok) "Connected" else if (status != null) "Not connected" else "Check the connection",
+        status?.removePrefix("Not connected: ")?.replaceFirstChar { it.uppercase() } ?: "", "Test",
+    ) { if (!testing) test() }
+    Titled("Show") { Choice(PHOTO_MODES, st.immichMode) { st.updateImmich(mode = it) } }
+    Note(
+        "Make a key in Immich: Account settings → API keys. Give it access to assets and memories. " +
+            "At home, the server's address on your network works too (http://server.lan:2283). " +
+            "The key stays on this phone and isn't saved in backups.",
+    )
+}
+
+/** Something to type in, under its name. */
+@Composable
+private fun Field(glyph: String, title: String, value: String, hint: String, hidden: Boolean, onChange: (String) -> Unit, trailing: @Composable () -> Unit) {
+    val pal = LocalPal.current
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = PAD, end = PAD - 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Glyph(glyph, size = 22.dp, color = pal.acc)
+        Spacer(Modifier.width(18.dp))
+        Column(Modifier.weight(1f)) {
+            Lbl(title, size = 16.sp, weight = FontWeight.Medium)
+            Spacer(Modifier.height(3.dp))
+            BasicTextField(
+                value, { onChange(it.trim()) }, Modifier.fillMaxWidth(), singleLine = true,
+                textStyle = TextStyle(color = pal.fg, fontSize = 14.sp, fontFamily = Sans),
+                cursorBrush = SolidColor(pal.acc),
+                visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(keyboardType = if (hidden) KeyboardType.Password else KeyboardType.Uri, autoCorrectEnabled = false),
+                decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (value.isEmpty()) Lbl(hint, size = 14.sp, color = pal.sub); inner() } },
+            )
+        }
+        trailing()
+    }
+}
+
+// ---------------------------------------------------------------- previews
+
+/** Where a page's preview is drawn: a rounded piece of your wallpaper. It's only a picture, so taps on it do nothing. */
+@Composable
+private fun Preview(st: HomeState, content: @Composable BoxScope.() -> Unit) {
+    val pal = LocalPal.current
+    val pic = st.wallPreview ?: st.glass
+    val shape = RoundedCornerShape(30.dp)
+    Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(PREVIEW_H).clip(shape).background(pal.l0).untouched()) {
+        if (pic != null) Image(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.1f), filterQuality = FilterQuality.High)
+        content()
+        Box(Modifier.fillMaxSize().border(1.dp, Color.White.copy(alpha = 0.12f), shape))
+    }
+}
+
+/** Keeps every touch from what's inside. */
+private fun Modifier.untouched(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
+}
+
+/** Lays its content out at full size, then draws it [k] times as big. */
+private fun Modifier.shrunk(k: Float): Modifier = layout { m, c ->
+    val p = m.measure(Constraints(maxWidth = (c.maxWidth / k).roundToInt()))
+    layout((p.width * k).roundToInt(), (p.height * k).roundToInt()) {
+        p.placeWithLayer(0, 0) { scaleX = k; scaleY = k; transformOrigin = TransformOrigin(0f, 0f) }
+    }
+}
+
+/** The clock and your dock, in the colours, icons and glass picked below. */
+@Composable
+private fun LookPreview(st: HomeState) = Preview(st) {
+    Box(Modifier.align(Alignment.TopCenter).shrunk(0.86f).fillMaxWidth().edgeGlass(st, fromTop = true)) { ClockBody(showDate = true, brief = true) }
+    MiniDock(st, 48.dp, 4, Modifier.align(Alignment.BottomCenter))
+}
+
+/** Both grids, with what's on their first page filled in. */
+@Composable
+private fun GridPreview(st: HomeState) = Preview(st) {
+    Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(30.dp), verticalAlignment = Alignment.CenterVertically) {
+        listOf(1, 0).forEach { screen ->
+            val cols = gridCols(screen)
+            val rows = gridRows(screen)
+            val taken = remember(st.home, cols, rows) {
+                st.home.filter { it.screen == screen && it.page == 0 }.flatMap { i -> (0 until i.h).flatMap { y -> (0 until i.w).map { x -> (i.y + y) * cols + i.x + x } } }.toSet()
+            }
+            Column(Modifier.frosted(st, RoundedCornerShape(18.dp), wash = 0.6f, edge = 0.12f).padding(9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(rows) { r ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        repeat(cols) { c ->
+                            Box(Modifier.size(15.dp).clip(RoundedCornerShape(5.dp)).background(if (r * cols + c in taken) LocalPal.current.acc else LocalPal.current.fg.copy(alpha = 0.16f)))
+                        }
+                    }
+                }
             }
         }
-        Row(Modifier.fillMaxWidth().height(60.dp).glassPiece(RoundedCornerShape(6.dp)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Lbl("Show", Modifier.weight(1f), size = 15.sp)
-            Segs(listOf("On this day", "Favourites", "Random"), st.immichMode) { st.updateImmich(mode = it) }
-        }
-        val ok = status != null && !status!!.startsWith("Not connected")
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 64.dp).glassPiece(corners(6.dp, 6.dp, 22.dp, 22.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier.size(32.dp).clip(CircleShape).background(if (ok) Color(0xFF8CCB9B) else glass(0.12f)),
-                contentAlignment = Alignment.Center,
-            ) { Glyph(if (ok) "check" else if (status != null) "cloud_off" else "sync", size = 18.dp, color = if (ok) Color(0xFF14301C) else pal.fg) }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Lbl(if (testing) "Checking…" else if (ok) "Connected" else if (status != null) "Not connected" else "Check the connection", size = 15.sp)
-                Lbl(status?.removePrefix("Not connected: ")?.replaceFirstChar { it.uppercase() } ?: "Reaches the server with your key", size = 12.sp, color = pal.sub, maxLines = 2)
+    }
+}
+
+/** Your own clock drawer, with the parts that are on. */
+@Composable
+private fun GlancePreview(st: HomeState) = Preview(st) {
+    Box(Modifier.align(Alignment.TopCenter).shrunk(0.7f).width(411.dp).edgeGlass(st, fromTop = true)) { ClockBody(showDate = true) }
+}
+
+/** The sidebar on its side with its first apps, and the slide that opens it. Faint while it's off. */
+@Composable
+private fun EdgePreview(st: HomeState) = Preview(st) {
+    val apps = st.edgeList().take(3)
+    val right = st.edgeRight
+    Row(
+        Modifier.align(if (right) Alignment.CenterEnd else Alignment.CenterStart).graphicsLayer { alpha = if (st.edgeOn) 1f else 0.35f; translationY = if (st.edgeMiddle) 0f else 20.dp.toPx() },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val finger = @Composable {
+            Box(Modifier.padding(horizontal = 12.dp).size(44.dp).frosted(st, CircleShape, wash = 0.78f, edge = 0.09f), contentAlignment = Alignment.Center) {
+                Glyph("swipe_up", size = 22.dp, color = LocalPal.current.acc)
             }
-            Spacer(Modifier.width(8.dp))
-            GPill("Test") { if (!testing) test() }
         }
-        Spacer(Modifier.height(12.dp))
-        Lbl(
-            "Make a key in Immich: Account settings → API keys. Give it access to assets and memories. " +
-                "At home, the server's address on your network works too (http://server.lan:2283). " +
-                "The key stays on this phone and isn't saved in backups.",
-            Modifier.padding(horizontal = 6.dp), size = 12.sp, color = pal.sub, maxLines = 6,
-        )
+        if (right) finger()
+        Column(Modifier.shrunk(0.68f).width(70.dp).sideGlass(st, right).padding(vertical = FLARE + 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (apps.isEmpty()) Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) { Glyph("add", size = 26.dp, color = LocalPal.current.sub) }
+            apps.forEach { Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) { PieceIcon(it, 34.dp) } }
+        }
+        if (!right) finger()
+    }
+}
+
+/** The top of each screen, with the bar it's set to. */
+@Composable
+private fun BarPreview(st: HomeState) {
+    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        BarStrip(st, "Cover", st.barCover)
+        BarStrip(st, "Inner", st.barInner)
     }
 }
 
 @Composable
-private fun PhotoField(glyph: String, title: String, value: String, hint: String, shape: Shape, hidden: Boolean, onChange: (String) -> Unit, trailing: @Composable () -> Unit) {
-    val pal = LocalPal.current
-    Row(Modifier.fillMaxWidth().glassPiece(shape).padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        GlassBadge(glyph)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Lbl(title, size = 15.sp, weight = FontWeight.Medium)
-            Spacer(Modifier.height(4.dp))
-            BasicTextField(
-                value, { onChange(it.trim()) }, Modifier.fillMaxWidth(), singleLine = true,
-                textStyle = TextStyle(color = pal.fg, fontSize = 13.sp, fontFamily = Sans),
-                cursorBrush = SolidColor(pal.acc),
-                visualTransformation = if (hidden) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    keyboardType = if (hidden) androidx.compose.ui.text.input.KeyboardType.Password else androidx.compose.ui.text.input.KeyboardType.Uri,
-                    autoCorrectEnabled = false,
-                ),
-                decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (value.isEmpty()) Lbl(hint, size = 13.sp, color = pal.dim); inner() } },
-            )
+private fun BarStrip(st: HomeState, screen: String, own: Boolean) {
+    val pic = st.wallPreview ?: st.glass
+    val shape = RoundedCornerShape(24.dp)
+    val now = rememberNow()
+    Box(Modifier.fillMaxWidth().height(84.dp).clip(shape).background(LocalPal.current.l0).untouched()) {
+        if (pic != null) Image(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.1f), filterQuality = FilterQuality.High)
+        Row(
+            Modifier.fillMaxWidth().height(40.dp).then(if (own) Modifier.edgeGlass(st, fromTop = true, r = { 0.dp }) else Modifier).padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Lbl(if (own) now.format(DateTimeFormatter.ofPattern("EEE d MMM")) else clockText(now), Modifier.weight(1f), size = 14.sp, color = if (own) LocalPal.current.fg else Color.White, weight = FontWeight.SemiBold)
+            if (own) PhoneState(Modifier)
+            else {
+                Glyph("wifi", size = 16.dp, color = Color.White)
+                Spacer(Modifier.width(6.dp))
+                Lbl("${Status.battery}%", size = 13.sp, color = Color.White, weight = FontWeight.SemiBold)
+            }
         }
-        trailing()
+        Box(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 9.dp).frosted(st, CircleShape, wash = 0.78f, edge = 0.09f).padding(horizontal = 11.dp, vertical = 4.dp)) {
+            Lbl(screen, size = 12.sp, weight = FontWeight.Medium)
+        }
+        Box(Modifier.fillMaxSize().border(1.dp, Color.White.copy(alpha = 0.12f), shape))
+    }
+}
+
+// ---------------------------------------------------------------- lines and controls
+
+private fun Modifier.quietTap(onClick: () -> Unit): Modifier = clickable(interactionSource = null, indication = null, onClick = onClick)
+
+/** A line: its symbol, name, a word more if it needs one, and what's at the end. */
+@Composable
+private fun Line(glyph: String, title: String, sub: String = "", height: Dp = 52.dp, color: Color? = null, onClick: (() -> Unit)? = null, end: @Composable RowScope.() -> Unit) {
+    val pal = LocalPal.current
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = height).then(if (onClick != null) Modifier.quietTap(onClick) else Modifier).padding(horizontal = PAD, vertical = if (sub.isEmpty()) 0.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(glyph, size = 22.dp, color = pal.acc)
+        Spacer(Modifier.width(18.dp))
+        Column(Modifier.weight(1f)) {
+            Lbl(title, size = 16.sp, weight = FontWeight.Medium, color = color ?: pal.fg)
+            if (sub.isNotEmpty()) Lbl(sub, size = 13.sp, color = pal.sub, maxLines = 3)
+        }
+        Spacer(Modifier.width(12.dp))
+        end()
+    }
+}
+
+@Composable
+private fun Value(text: String) = Lbl(text, size = 14.sp, color = LocalPal.current.sub)
+
+@Composable
+private fun Switch(glyph: String, title: String, on: Boolean, sub: String = "", onClick: () -> Unit) =
+    Line(glyph, title, sub, onClick = onClick) { Toggle(on, onClick) }
+
+/** A switch that needs Android's permission first: while it's on without it, the end of the line asks. */
+@Composable
+private fun Asking(glyph: String, title: String, sub: String, on: Boolean, can: Boolean, ask: () -> Unit, onClick: () -> Unit) =
+    if (on && !can) Act(glyph, title, "Needs your permission", "Allow", ask) else Switch(glyph, title, on, sub, onClick)
+
+/** Something to do: the whole line does it, the word at its end says what. */
+@Composable
+private fun Act(glyph: String, title: String, sub: String, word: String, onClick: () -> Unit) =
+    Line(glyph, title, sub, onClick = onClick) { Lbl(word, size = 15.sp, color = LocalPal.current.acc, weight = FontWeight.SemiBold) }
+
+@Composable
+private fun Access(glyph: String, title: String, sub: String, granted: Boolean, onClick: () -> Unit) =
+    if (granted) Line(glyph, title, sub) { Value("On") } else Act(glyph, title, sub, "Allow", onClick)
+
+@Composable
+private fun AppLine(app: AppEntry, modifier: Modifier = Modifier, end: @Composable RowScope.() -> Unit) {
+    Row(modifier.fillMaxWidth().height(APP_H).padding(start = PAD, end = PAD - 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Logo(app, 26.dp)
+        Spacer(Modifier.width(16.dp))
+        Lbl(app.label, Modifier.weight(1f), size = 16.sp, weight = FontWeight.Medium)
+        end()
+    }
+}
+
+/** A name with its choices under it. */
+@Composable
+private fun Titled(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = PAD - 4.dp, vertical = 7.dp)) {
+        Lbl(title, Modifier.padding(start = 4.dp, bottom = 8.dp), size = 15.sp, weight = FontWeight.Medium)
+        content()
+    }
+}
+
+@Composable
+private fun Note(text: String) = Lbl(text, Modifier.padding(horizontal = PAD, vertical = 10.dp), size = 13.sp, color = LocalPal.current.sub, maxLines = 8)
+
+/** A small symbol to tap. */
+@Composable
+private fun Tap(glyph: String, size: Dp = 20.dp, color: Color? = null, onClick: () -> Unit) {
+    Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) { Glyph(glyph, size = size, color = color ?: LocalPal.current.sub) }
+}
+
+/** Choices in a bar shaped like the dock: a lit capsule slides to the one that's on. */
+@Composable
+fun Choice(options: List<String>, chosen: Int, modifier: Modifier = Modifier.fillMaxWidth(), onPick: (Int) -> Unit) {
+    val pal = LocalPal.current
+    val st = HomeState.get(LocalContext.current)
+    val at = animateFloatAsState(chosen.toFloat(), spring(0.82f, 420f), label = "choice")
+    Box(modifier.height(42.dp).frosted(st, CircleShape, wash = 0.62f, edge = 0.10f).padding(4.dp)) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(1f / options.size).graphicsLayer { translationX = at.value * size.width }.flat(CircleShape, Tone.Lit))
+        Row(Modifier.fillMaxSize()) {
+            options.forEachIndexed { i, o ->
+                val ink by animateColorAsState(if (i == chosen) pal.fg else pal.sub, label = "ink")
+                Box(Modifier.weight(1f).fillMaxHeight().quietTap { onPick(i) }, contentAlignment = Alignment.Center) {
+                    Lbl(o, size = 14.sp, color = ink, weight = if (i == chosen) FontWeight.SemiBold else FontWeight.Medium)
+                }
+            }
+        }
     }
 }

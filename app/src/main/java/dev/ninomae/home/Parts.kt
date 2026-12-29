@@ -7,14 +7,11 @@ import androidx.compose.ui.composed
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -89,35 +86,6 @@ fun Lbl(
         style = TextStyle(color = color, fontSize = size, fontWeight = weight, fontFamily = family, textAlign = align),
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
-    )
-}
-
-@Composable
-fun Title(text: String, modifier: Modifier = Modifier, size: TextUnit = 18.sp, color: Color = LocalPal.current.fg) =
-    Lbl(text, modifier, size, color, FontWeight.Black, TitleFont)
-
-@Composable
-fun Num(text: String, modifier: Modifier = Modifier, size: TextUnit = 14.sp, color: Color = LocalPal.current.fg) =
-    Lbl(text, modifier, size, color, FontWeight.Normal, NumFont)
-
-/** One block of the shell's joined language: a neutral surface with its own corners. */
-@Composable
-fun Piece(
-    modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(Rad.container),
-    color: Color = LocalPal.current.l3,
-    edge: Boolean = false,
-    onClick: (() -> Unit)? = null,
-    content: @Composable BoxScope.() -> Unit = {},
-) {
-    val pal = LocalPal.current
-    Box(
-        modifier
-            .clip(shape)
-            .background(color)
-            .then(if (edge) Modifier.border(1.dp, pal.fg.copy(alpha = 0.10f), shape) else Modifier)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        content = content,
     )
 }
 
@@ -212,43 +180,6 @@ fun Cover(art: ImageBitmap?, size: Dp, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun AccentButton(text: String, enabled: Boolean = true, height: Dp = 34.dp, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    Box(
-        Modifier
-            .height(height)
-            .clip(RoundedCornerShape(Rad.segment))
-            .background(pal.acc)
-            .alpha(if (enabled) 1f else 0.4f)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Lbl(text, color = pal.ink, weight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-fun PlainButton(text: String, glyph: String? = null, height: Dp = 34.dp, color: Color? = null, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    Row(
-        Modifier
-            .height(height)
-            .clip(RoundedCornerShape(Rad.segment))
-            .background(color ?: pal.l5)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (glyph != null) {
-            Glyph(glyph, size = 18.dp)
-            Spacer(Modifier.width(6.dp))
-        }
-        Lbl(text, size = 13.sp)
-    }
-}
-
-@Composable
 fun IconButton(name: String, size: Dp = 32.dp, color: Color = LocalPal.current.sub, onClick: () -> Unit) {
     Box(
         Modifier.size(size).clip(RoundedCornerShape(Rad.segment)).clickable(onClick = onClick),
@@ -258,20 +189,45 @@ fun IconButton(name: String, size: Dp = 32.dp, color: Color = LocalPal.current.s
     }
 }
 
+/** An on/off switch. */
 @Composable
-fun MiniSwitch(on: Boolean, onClick: () -> Unit) {
+fun Toggle(on: Boolean, onClick: () -> Unit) {
     val pal = LocalPal.current
-    Box(
-        Modifier.size(36.dp, 20.dp).clip(CircleShape).background(if (on) pal.acc else pal.l5).clickable(onClick = onClick),
-    ) {
-        Box(
-            Modifier
-                .align(if (on) Alignment.CenterEnd else Alignment.CenterStart)
-                .padding(2.dp)
-                .size(16.dp)
-                .clip(CircleShape)
-                .background(if (on) pal.ink else pal.sub),
-        )
+    val x by androidx.compose.animation.core.animateDpAsState(if (on) 22.dp else 4.dp, label = "switch")
+    Box(Modifier.size(46.dp, 28.dp).clip(CircleShape).background(if (on) pal.acc else pal.fg.copy(alpha = 0.13f)).clickable(onClick = onClick)) {
+        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(x.roundToPx(), 4.dp.roundToPx()) }.size(20.dp).clip(CircleShape).background(if (on) pal.ink else pal.sub))
+    }
+}
+
+/** A tick: solid when [on], an empty disc when not. */
+@Composable
+fun Tick(on: Boolean) {
+    val pal = LocalPal.current
+    Box(Modifier.size(22.dp).clip(CircleShape).background(if (on) pal.acc else pal.fg.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+        if (on) Glyph("check", size = 15.dp, color = pal.ink)
+    }
+}
+
+/** A line to type in, with [hint] while it's empty. */
+@Composable
+fun TextLine(text: String, hint: String, modifier: Modifier, size: TextUnit = 15.sp, onChange: (String) -> Unit) {
+    val pal = LocalPal.current
+    androidx.compose.foundation.text.BasicTextField(
+        text, onChange, modifier, singleLine = true,
+        textStyle = TextStyle(color = pal.fg, fontSize = size, fontFamily = Sans),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(pal.acc),
+        decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (text.isEmpty()) Lbl(hint, size = size, color = pal.sub); inner() } },
+    )
+}
+
+/** A piece with a symbol and a word side by side, filling the width it's given. */
+@Composable
+fun ActPiece(glyph: String, word: String, shape: Shape, modifier: Modifier, tone: Tone = Tone.Plain, danger: Boolean = false, onClick: () -> Unit) {
+    val pal = LocalPal.current
+    Row(modifier.flat(shape, tone).clickable(onClick = onClick).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Glyph(glyph, size = 19.dp, color = if (danger) DangerRed else if (tone == Tone.Solid) pal.ink else pal.acc)
+        Spacer(Modifier.width(11.dp))
+        Lbl(word, size = 13.5.sp, color = if (danger) DangerRed else if (tone == Tone.Solid) pal.ink else pal.fg, weight = FontWeight.Medium)
     }
 }
 

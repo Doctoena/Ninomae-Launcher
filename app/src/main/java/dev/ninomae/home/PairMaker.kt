@@ -2,12 +2,10 @@ package dev.ninomae.home
 
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -27,10 +25,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -40,11 +37,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -82,11 +76,9 @@ fun PairMaker(st: HomeState, ui: Ui, compact: Boolean, progress: () -> Float, mo
         ui.close()
         if (openNow) Actions.openPair(ctx, st, p)
     }
-    val big = 22.dp
-    val j = 6.dp
 
     Box(modifier) {
-        GlassBackdrop(st, progress)
+        GlassBackdrop(st, progress = progress)
         Column(
             Modifier.fillMaxSize()
                 .graphicsLayer {
@@ -96,113 +88,86 @@ fun PairMaker(st: HomeState, ui: Ui, compact: Boolean, progress: () -> Float, mo
                 }
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 12.dp).padding(top = 10.dp),
         ) {
-            // ---------- title ----------
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Title(if (editing != null) "Edit pair" else "New pair", Modifier.weight(1f), size = 30.sp)
-                if (editing != null) {
-                    GlassButton("delete", 44.dp) { st.deletePair(editing.id); ui.close() }
-                    Spacer(Modifier.width(8.dp))
-                }
+            PageHead(if (editing != null) "Edit pair" else "New pair") {
+                if (editing != null) GlassButton("delete", 44.dp) { st.deletePair(editing.id); ui.close() }
                 GlassButton("close", 44.dp) { ui.close() }
             }
+            Spacer(Modifier.height(10.dp))
 
-            // ---------- the two halves (P1) ----------
-            Box(Modifier.fillMaxWidth().height(if (compact) 150.dp else 170.dp)) {
-                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Half(a, "Left · opens first", slot == 0, corners(26.dp, j, j, 26.dp)) { slot = 0 }
-                    Half(b, "Right · joins it", slot == 1, corners(j, 26.dp, 26.dp, j)) { slot = 1 }
+            // ---------- the two halves, with what the pair is called under them ----------
+            Box(Modifier.fillMaxWidth().height(if (compact) 146.dp else 166.dp)) {
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                    Half(a, "Left · opens first", slot == 0, corners(OUTER, INNER, INNER, INNER)) { slot = 0 }
+                    Half(b, "Right · joins it", slot == 1, corners(INNER, OUTER, INNER, INNER)) { slot = 1 }
                 }
                 Box(
-                    Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(pal.l0.copy(alpha = 0.9f))
+                    Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(pal.acc)
                         .clickable { val t = left; left = right; right = t },
                     contentAlignment = Alignment.Center,
-                ) { Glyph("swap_horiz", size = 20.dp, color = pal.acc) }
+                ) { Glyph("swap_horiz", size = 21.dp, color = pal.ink) }
             }
-            Spacer(Modifier.height(12.dp))
-
-            // ---------- name | open now, joined (P1a) ----------
-            Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    Modifier.weight(3f).fillMaxHeight().clip(corners(big, j, j, big)).background(glass(0.07f))
-                        .border(1.dp, glassEdge(), corners(big, j, j, big)).padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Glyph("edit", size = 17.dp, color = pal.acc)
-                    Spacer(Modifier.width(10.dp))
-                    BasicTextField(
-                        name, { name = it.take(18) }, Modifier.weight(1f), singleLine = true,
-                        textStyle = TextStyle(color = pal.fg, fontSize = 14.sp, fontFamily = Sans),
-                        cursorBrush = SolidColor(pal.acc),
-                        decorationBox = { inner -> Box { if (name.isEmpty()) Lbl(autoName(a, b) ?: "Name it", size = 14.sp, color = pal.sub); inner() } },
-                    )
+            Spacer(Modifier.height(GAP))
+            Row(Modifier.fillMaxWidth().height(50.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                Row(Modifier.weight(3f).fillMaxHeight().flat(corners(INNER, INNER, INNER, OUTER)).padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Glyph("edit", size = 18.dp, color = pal.acc)
+                    Spacer(Modifier.width(11.dp))
+                    TextLine(name, autoName(a, b) ?: "Name it", Modifier.weight(1f), 14.sp) { name = it.take(18) }
                 }
-                Row(
-                    Modifier.weight(2f).fillMaxHeight().clip(corners(j, big, big, j)).background(glass(0.07f))
-                        .border(1.dp, glassEdge(), corners(j, big, big, j)).clickable { openNow = !openNow }.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Lbl("Open now", Modifier.weight(1f), size = 14.sp)
-                    MiniSwitch(openNow) { openNow = !openNow }
+                Row(Modifier.weight(2f).fillMaxHeight().flat(corners(INNER, INNER, OUTER, INNER)).clickable { openNow = !openNow }.padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Lbl("Open now", Modifier.weight(1f))
+                    Toggle(openNow) { openNow = !openNow }
                 }
             }
-            Spacer(Modifier.height(18.dp))
 
             // ---------- the apps ----------
-            Row(Modifier.padding(start = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
-                Title(if (slot == 0) "Left side" else "Right side", size = 18.sp)
-                Spacer(Modifier.width(10.dp))
-                Lbl("most used first", Modifier.padding(bottom = 2.dp), size = 13.sp, color = pal.sub)
+            Row(Modifier.padding(start = 6.dp, top = 18.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Lbl(if (slot == 0) "Left side" else "Right side", size = 15.sp, weight = FontWeight.SemiBold)
+                Spacer(Modifier.width(9.dp))
+                Lbl("most used first", size = 12.5.sp, color = pal.sub)
             }
+            val cols = if (compact) 4 else 6
             LazyVerticalGrid(
-                GridCells.Fixed(if (compact) 4 else 6),
-                Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                GridCells.Fixed(cols),
+                Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(OUTER)),
+                verticalArrangement = Arrangement.spacedBy(GAP),
+                horizontalArrangement = Arrangement.spacedBy(GAP),
             ) {
-                items(apps, key = { it.key }) { app ->
+                itemsIndexed(apps, key = { _, it -> it.key }) { i, app ->
                     val side = when (app.key) { left -> "L"; right -> "R"; else -> null }
                     Column(
-                        Modifier.clip(RoundedCornerShape(Rad.container)).pressScale().clickable {
+                        Modifier.height(86.dp).pressScale().flat(gridEnds(i, apps.size, cols), if (side != null) Tone.Lit else Tone.Plain).clickable {
                             if (slot == 0) { left = app.key; if (right == null) slot = 1 } else right = app.key
-                        }.padding(vertical = 4.dp),
+                        },
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
                         Box {
-                            GlassIcon(app, 52.dp)
+                            PieceIcon(app, 40.dp)
                             if (side != null) Box(
-                                Modifier.align(Alignment.TopEnd).offset(6.dp, (-6).dp).size(20.dp).clip(CircleShape).background(pal.acc),
+                                Modifier.align(Alignment.TopEnd).offset(9.dp, (-6).dp).size(20.dp).clip(CircleShape).background(pal.acc),
                                 contentAlignment = Alignment.Center,
-                            ) { Lbl(side, size = 10.sp, color = pal.ink, weight = FontWeight.Bold) }
+                            ) { Lbl(side, size = 11.sp, color = pal.ink, weight = FontWeight.Bold) }
                         }
                         Spacer(Modifier.height(8.dp))
-                        Lbl(app.label, Modifier.padding(horizontal = 2.dp), size = 12.sp, align = TextAlign.Center)
+                        Lbl(app.label, Modifier.padding(horizontal = 6.dp), size = 12.sp, align = TextAlign.Center)
                     }
                 }
             }
 
             // ---------- search and Save, at the thumb ----------
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 12.dp).height(60.dp).clip(RoundedCornerShape(30.dp)).background(glass(0.12f))
-                    .border(1.dp, glassEdge(), RoundedCornerShape(30.dp)).padding(start = 18.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Glyph("search", size = 20.dp, color = pal.acc)
-                Spacer(Modifier.width(10.dp))
-                BasicTextField(
-                    q, { q = it }, Modifier.weight(1f), singleLine = true,
-                    textStyle = TextStyle(color = pal.fg, fontSize = 15.sp, fontFamily = Sans),
-                    cursorBrush = SolidColor(pal.acc),
-                    decorationBox = { inner -> Box { if (q.isEmpty()) Lbl("Find an app", size = 15.sp, color = pal.sub); inner() } },
-                )
-                if (q.isNotEmpty()) GlassButton("close", 34.dp) { q = "" }
-                Spacer(Modifier.width(6.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp).height(56.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                Row(Modifier.weight(1f).fillMaxHeight().flat(rowEnds(true, false)).padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Glyph("search", size = 20.dp, color = pal.acc)
+                    Spacer(Modifier.width(12.dp))
+                    TextLine(q, "Find an app", Modifier.weight(1f)) { q = it }
+                    if (q.isNotEmpty()) GlassButton("close", 34.dp) { q = "" }
+                }
                 Box(
-                    Modifier.height(44.dp).clip(RoundedCornerShape(22.dp)).background(if (canSave) pal.acc else glass(0.10f))
-                        .clickable(enabled = canSave) { save() }.padding(horizontal = 22.dp),
+                    Modifier.width(92.dp).fillMaxHeight().flat(rowEnds(false, true), if (canSave) Tone.Solid else Tone.Plain).clickable(enabled = canSave) { save() },
                     contentAlignment = Alignment.Center,
-                ) { Title("Save", size = 16.sp, color = if (canSave) pal.ink else pal.dim) }
+                ) { Lbl("Save", size = 15.sp, color = if (canSave) pal.ink else pal.dim, weight = FontWeight.SemiBold) }
             }
         }
     }
@@ -212,27 +177,15 @@ fun PairMaker(st: HomeState, ui: Ui, compact: Boolean, progress: () -> Float, mo
 @Composable
 private fun RowScope.Half(app: AppEntry?, note: String, selected: Boolean, shape: androidx.compose.ui.graphics.Shape, onClick: () -> Unit) {
     val pal = LocalPal.current
-    Box(
-        Modifier
-            .weight(1f)
-            .fillMaxHeight()
-            .clip(shape)
-            .background(glass(0.07f))
-            .background(if (selected) pal.acc.copy(alpha = 0.08f) else Color.Transparent)
-            .border(if (selected) 2.dp else 1.dp, if (selected) pal.acc else glassEdge(), shape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
+    Column(
+        Modifier.weight(1f).fillMaxHeight().flat(shape, if (selected) Tone.Lit else Tone.Plain).clickable(onClick = onClick).padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (app != null) GlassIcon(app, 60.dp) else Box(
-                Modifier.size(60.dp).clip(RoundedCornerShape(20.dp)).border(1.5.dp, glassEdge(), RoundedCornerShape(20.dp)),
-                contentAlignment = Alignment.Center,
-            ) { Glyph("add", size = 28.dp, color = pal.acc) }
-            Spacer(Modifier.height(10.dp))
-            Title(app?.label ?: "Choose", Modifier.padding(horizontal = 8.dp), size = 17.sp)
-            Spacer(Modifier.height(2.dp))
-            Lbl(note, size = 12.sp, color = if (selected) pal.acc else pal.sub)
-        }
+        Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) { if (app != null) PieceIcon(app, 50.dp) else Disc("add", false, 50.dp) }
+        Spacer(Modifier.height(11.dp))
+        Lbl(app?.label ?: "Choose", size = 15.sp, weight = FontWeight.SemiBold)
+        Spacer(Modifier.height(2.dp))
+        Lbl(note, size = 12.sp, color = if (selected) pal.acc else pal.sub)
     }
 }
 

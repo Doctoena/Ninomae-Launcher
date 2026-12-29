@@ -1,13 +1,12 @@
 package dev.ninomae.home
 
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,162 +15,162 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private val MENU_W = 276.dp
+private val MENU_R = RoundedCornerShape(30.dp)
+
+/** A menu's glass. Opened from the drawer or a folder it's a shade lighter with a brighter edge and a shadow, as it lies on the same glass. */
+@Composable
+private fun Modifier.menuPanel(st: HomeState, ui: Ui): Modifier =
+    if (ui.menuParent == Layer.None) width(MENU_W).frosted(st, MENU_R, wash = 0.82f, edge = 0.10f).holdTaps()
+    else width(MENU_W).shadow(28.dp, MENU_R, ambientColor = Color.Black, spotColor = Color.Black)
+        .frosted(st, MENU_R, wash = 0.76f, edge = 0.20f).background(LocalPal.current.fg.copy(alpha = 0.07f)).holdTaps()
+
 /**
- * Held app (C3): three joined pieces of frosted glass. Who it is (with App info), its own shortcuts,
- * then every action in a tidy two-column grid of rows. The side that meets the dock stays small.
+ * Held app: its name and App info, its own shortcuts a line each, then the three things done most and More, which
+ * swaps the panel to the rest.
  */
 @Composable
-fun AppMenu(st: HomeState, ui: Ui, compact: Boolean) {
+fun AppMenu(st: HomeState, ui: Ui) {
     val app = ui.menuApp ?: return
     val pal = LocalPal.current
     val ctx = LocalContext.current
-    val big = 24.dp
-    val j = 6.dp
-    // Joined onto the dock when it came from there, so the dock side stays small.
-    val bottom = if (ui.menuFromDock && ui.above) j else big
-    val top = if (ui.menuFromDock && !ui.above) j else big
     val pinned = st.isPinned(app.key)
     val shortcuts = remember(app.key) { Shortcuts.forApp(ctx, app) }
     val onHome = st.home.any { it.screen == ui.screen && it.type == "app" && it.app == app.key }
-    val opened = st.launches[app.key] ?: 0
-    // Over the drawer or a folder it sits on more glass, so it takes a denser wash to stay readable.
-    val wash = if (ui.menuParent != Layer.None) 0.72f else 0.55f
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    // From the dock it takes the dock's width, so the two meet edge to edge.
-    val width = if (ui.menuFromDock && ui.dockRect.width > 0f) with(density) { ui.dockRect.width.toDp() }
-        else if (compact) (ui.screenWdp - 32f).dp else 340.dp
+    var more by remember(app.key) { mutableStateOf(false) }
 
-    // Where it lives, if there's something to do about it: out of a folder, off the home screen, or onto it.
-    val place: MenuAction? = when {
+    val pin = MenuAction(if (pinned) "keep_off" else "keep", if (pinned) "Unpin" else "Pin", if (pinned) "Unpin from dock" else "Pin to dock") {
+        if (!pinned && st.dockFull(ui.screen)) ui.note(DOCK_FULL) else st.togglePin(app.key)
+        ui.back()
+    }
+    // Where it was held, if it can be taken off there.
+    val off: MenuAction? = when {
         ui.menuFolderId != null -> MenuAction("remove_circle", "Take out") {
             st.removeFromFolder(ui.menuFolderId!!, app.key); st.addAppToHome(app.key, ui.screen, maxOf(ui.page, 0)); ui.close()
         }
-        ui.menuHomeId != null -> MenuAction("hide_source", "Remove from home") { st.removeItem(ui.menuHomeId!!); ui.back() }
-        !onHome -> MenuAction("add_to_home_screen", "Add to home") { st.addAppToHome(app.key, ui.screen, maxOf(ui.page, 0)); ui.back() }
+        ui.menuHomeId != null -> MenuAction("hide_source", "Remove") { st.removeItem(ui.menuHomeId!!); ui.back() }
         else -> null
     }
-    val left = listOfNotNull(
-        MenuAction("splitscreen_left", "Split screen") { ui.close(); Actions.split(ctx, st, app, null) },
-        MenuAction("pip", "Pop-up window") { ui.close(); Actions.window(ctx, st, app) },
-        MenuAction("join", "Make a pair") { ui.newPair(app.key) },
-        if (st.edgeOn) MenuAction(if (st.isOnEdge(app.key)) "playlist_remove" else "playlist_add", if (st.isOnEdge(app.key)) "Off the edge" else "Add to edge") {
-            st.toggleEdge(app.key); ui.back()
-        } else null,
-        place ?: MenuAction("info", "App info") { Actions.info(ctx, app); ui.close() },
+    val quick = listOf(
+        MenuAction("splitscreen_left", "Split") { ui.close(); Actions.split(ctx, st, app, null) },
+        MenuAction("pip", "Pop-up") { ui.close(); Actions.window(ctx, st, app) },
+        off ?: pin,
+        MenuAction("more_horiz", "More") { more = true },
     )
-    val right = listOf(
-        MenuAction(if (pinned) "keep_off" else "keep", if (pinned) "Unpin" else "Pin to dock") {
-            if (!pinned && st.dockFull(ui.screen)) ui.note(DOCK_FULL) else st.togglePin(app.key)
-            ui.back()
-        },
-        MenuAction("edit", "Rename") { ui.rename(app.key) },
+    val onEdge = st.isOnEdge(app.key)
+    val rest = listOfNotNull(
+        MenuAction("join", "Make a pair") { ui.newPair(app.key) },
+        if (off != null) pin else null,
+        if (st.edgeOn) MenuAction(if (onEdge) "playlist_remove" else "playlist_add", if (onEdge) "Take off the edge" else "Add to edge") { st.toggleEdge(app.key); ui.back() } else null,
+        if (off == null && !onHome) MenuAction("add_to_home_screen", "Add to home") { st.addAppToHome(app.key, ui.screen, maxOf(ui.page, 0)); ui.back() } else null,
         MenuAction("sell", "Tags") { ui.pickTags(app.key) },
+        MenuAction("edit", "Rename") { ui.rename(app.key) },
         MenuAction("visibility_off", "Hide") { st.setHidden(app.key, true); ui.back() },
         MenuAction("delete", "Uninstall", danger = true) { Actions.uninstall(ctx, app); ui.close() },
     )
 
-    Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        // who it is
-        Row(
-            Modifier.fillMaxWidth().height(64.dp).frosted(st, corners(top, top, j, j), wash = wash, edge = 0.14f)
-                .padding(start = 12.dp, end = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            GlassIcon(app, 40.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Title(app.label, size = 17.sp)
-                Lbl(
-                    when { opened == 0 -> "Hold and drag to move it"; opened == 1 -> "Opened once"; else -> "Opened $opened times" },
-                    size = 12.sp, color = pal.sub,
-                )
-            }
-            Box(
-                Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { Actions.info(ctx, app); ui.close() },
-                contentAlignment = Alignment.Center,
-            ) { Glyph("info", size = 18.dp) }
-        }
-        // its own shortcuts
-        if (shortcuts.isNotEmpty()) Column(Modifier.fillMaxWidth().frosted(st, RoundedCornerShape(j), wash = wash, edge = 0.14f)) {
-            shortcuts.forEachIndexed { i, s ->
-                val icon = remember(s.id) { Shortcuts.icon(ctx, s) }
-                if (i > 0) Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+    // Each half fades in while the panel grows or shrinks to it from its foot.
+    val shown = remember(more) { Animatable(if (more) 0f else 1f) }
+    LaunchedEffect(more) { shown.animateTo(1f, tween(220)) }
+    Box(Modifier.menuPanel(st, ui)) {
+        Column(Modifier.fillMaxWidth().animateContentSize(spring(0.9f, 480f), Alignment.BottomStart).graphicsLayer { alpha = shown.value }.padding(vertical = 8.dp)) {
+            if (more) {
                 Row(
-                    Modifier.fillMaxWidth().height(46.dp).clickable { ui.close(); Shortcuts.start(ctx, s) }.padding(horizontal = 16.dp),
+                    Modifier.fillMaxWidth().height(46.dp).clickable(interactionSource = null, indication = null) { more = false }.padding(horizontal = 22.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (icon != null) Image(icon, null, Modifier.size(20.dp)) else Glyph("arrow_outward", size = 18.dp, color = pal.acc)
-                    Spacer(Modifier.width(14.dp))
-                    Lbl((s.shortLabel ?: s.longLabel ?: "").toString(), Modifier.weight(1f), size = 14.sp)
-                    Glyph("north_east", size = 15.dp, color = pal.dim)
+                    Glyph("arrow_back", size = 21.dp, color = pal.acc)
+                    Spacer(Modifier.width(18.dp))
+                    Lbl(app.label, size = 16.5.sp, weight = FontWeight.SemiBold)
+                }
+                rest.forEach { MenuLine(it) }
+            } else {
+                Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 20.dp, end = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Logo(app, 27.dp)
+                    Spacer(Modifier.width(15.dp))
+                    Lbl(app.label, Modifier.weight(1f), size = 16.5.sp, weight = FontWeight.SemiBold)
+                    Box(Modifier.size(42.dp).clip(CircleShape).clickable { Actions.info(ctx, app); ui.close() }, contentAlignment = Alignment.Center) { Glyph("info", size = 21.dp, color = pal.sub) }
+                }
+                shortcuts.forEach { s ->
+                    val name = (s.shortLabel ?: s.longLabel ?: "").toString()
+                    MenuRow(name, { ui.close(); Shortcuts.start(ctx, s) }) {
+                        val mark = remember(s.id) { Shortcuts.mark(ctx, s) }
+                        val icon = if (mark == null) remember(s.id) { Shortcuts.icon(ctx, s) } else null
+                        if (mark != null) Mark(mark, "${s.`package`}/${s.id}", 21.dp, pal.acc)
+                        else if (icon != null) Image(icon, null, Modifier.size(22.dp).clip(CircleShape))
+                        else Glyph("arrow_outward", size = 20.dp, color = pal.acc)
+                    }
+                }
+                Box(Modifier.padding(horizontal = 20.dp, vertical = 7.dp).fillMaxWidth().height(1.dp).background(pal.fg.copy(alpha = 0.12f)))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                    quick.forEach { a ->
+                        Column(
+                            Modifier.weight(1f).height(58.dp).pressScale().clip(RoundedCornerShape(OUTER)).clickable(onClick = a.go),
+                            Arrangement.Center, Alignment.CenterHorizontally,
+                        ) {
+                            Glyph(a.glyph, size = 23.dp, color = pal.acc)
+                            Spacer(Modifier.height(6.dp))
+                            Lbl(a.text, size = 12.sp, color = pal.sub, weight = FontWeight.Medium)
+                        }
+                    }
                 }
             }
         }
-        // everything else, two columns
-        Row(
-            Modifier.fillMaxWidth().frosted(st, corners(j, j, bottom, bottom), wash = wash, edge = 0.14f).padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            listOf(left, right).forEach { col ->
-                Column(Modifier.weight(1f)) { col.forEach { ActionRow(it) } }
-            }
-        }
     }
 }
 
-private class MenuAction(val glyph: String, val text: String, val danger: Boolean = false, val go: () -> Unit)
-
-private val Danger = Color(0xFFE8A39B)
+/** [text] is the short name under a symbol, [line] what a whole line says. */
+private class MenuAction(val glyph: String, val text: String, val line: String = text, val danger: Boolean = false, val go: () -> Unit)
 
 @Composable
-private fun ActionRow(a: MenuAction) {
+private fun MenuLine(a: MenuAction) {
     val pal = LocalPal.current
-    val c = if (a.danger) Danger else pal.fg
-    Row(
-        Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = a.go).padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Glyph(a.glyph, size = 18.dp, color = if (a.danger) Danger else pal.acc)
-        Spacer(Modifier.width(12.dp))
-        Lbl(a.text, size = 13.sp, color = c)
+    MenuRow(a.line, a.go, if (a.danger) DangerRed else pal.fg) { Glyph(a.glyph, size = 21.dp, color = if (a.danger) DangerRed else pal.acc) }
+}
+
+@Composable
+private fun MenuRow(text: String, onClick: () -> Unit, color: Color = LocalPal.current.fg, icon: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(42.dp).clickable(onClick = onClick).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(27.dp), contentAlignment = Alignment.Center) { icon() }
+        Spacer(Modifier.width(15.dp))
+        Lbl(text, size = 15.sp, color = color, weight = FontWeight.Medium)
     }
 }
 
-/** Held pair (bar chip or drawer): the same glass as the app menu. Open, Edit, Delete. */
+/** Held pair: the same panel. Open, Edit, Delete. */
 @Composable
 fun PairMenu(st: HomeState, ui: Ui) {
     val p = ui.pair ?: return
-    val pal = LocalPal.current
     val ctx = LocalContext.current
-    val big = 24.dp
-    val j = 6.dp
-    Column(Modifier.width(250.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            Modifier.fillMaxWidth().height(58.dp).frosted(st, corners(big, big, j, j), wash = 0.55f, edge = 0.14f).padding(horizontal = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PairIcon(st.app(p.left), st.app(p.right), 34.dp)
-            Spacer(Modifier.width(10.dp))
-            Title(p.name, Modifier.weight(1f), size = 16.sp)
-            Box(
-                Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).background(pal.acc).clickable { ui.close(); Actions.openPair(ctx, st, p) }
-                    .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center,
-            ) { Lbl("Open", size = 13.sp, color = pal.ink, weight = FontWeight.SemiBold) }
+    Column(Modifier.menuPanel(st, ui).padding(vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            PairIcon(st.app(p.left), st.app(p.right), 27.dp)
+            Spacer(Modifier.width(15.dp))
+            Lbl(p.name, Modifier.weight(1f), size = 16.5.sp, weight = FontWeight.SemiBold)
         }
-        Column(Modifier.fillMaxWidth().frosted(st, corners(j, j, big, big), wash = 0.55f, edge = 0.14f).padding(6.dp)) {
-            ActionRow(MenuAction("edit", "Edit") { ui.editPair(p) })
-            ActionRow(MenuAction("delete", "Delete", danger = true) { st.deletePair(p.id); ui.close() })
-        }
+        MenuLine(MenuAction("splitscreen_left", "Open") { ui.close(); Actions.openPair(ctx, st, p) })
+        MenuLine(MenuAction("edit", "Edit") { ui.editPair(p) })
+        MenuLine(MenuAction("delete", "Delete", danger = true) { st.deletePair(p.id); ui.close() })
     }
 }

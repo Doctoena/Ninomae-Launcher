@@ -142,10 +142,7 @@ private fun palFromSeed(seed: Int, dark: Boolean): Pal {
 /** Corner radii by control size, as in the shell (Appearance.rounding). */
 object Rad {
     val joined = 5.dp
-    val chip = 8.dp
     val segment = 10.dp
-    val container = 12.dp
-    val normal = 17.dp
     val dock = 20.dp
 }
 
@@ -163,7 +160,7 @@ fun iconShapeOf(kind: Int, size: Dp): androidx.compose.ui.graphics.Shape = when 
 @Composable
 fun iconShape(size: Dp) = iconShapeOf(LocalIconShape.current, size)
 
-/** The dock's height; edit mode's bar keeps it, so the grid above never resizes. */
+/** The dock's height above the navigation bar; edit mode's bar keeps it, so the grid above never resizes. */
 val DOCK_H = 70.dp
 
 /** Rounded rect with its own corners: outer edges big, edges that touch a neighbour small. */
@@ -172,26 +169,26 @@ fun corners(tl: Dp, tr: Dp, br: Dp, bl: Dp) =
 
 fun mix(a: Color, b: Color, t: Float) = lerp(a, b, t)
 
-private fun flex(w: Int) = Font(
+/** Roboto Flex drawn as the desktop shell does: a little wide, open letters, figures as tall as capitals. */
+private fun flex(w: Int, axis: Int = w - 60, grade: Float = 130f) = Font(
     R.font.roboto_flex,
     FontWeight(w),
     variationSettings = FontVariation.Settings(
-        FontVariation.weight(w),
+        FontVariation.weight(axis),
         FontVariation.Setting("wdth", 105f),
-        FontVariation.Setting("GRAD", 50f),
+        FontVariation.Setting("GRAD", grade),
+        FontVariation.Setting("XTRA", 488f),
+        FontVariation.Setting("YTUC", 716f),
+        FontVariation.Setting("YTFI", 716f),
+        FontVariation.Setting("YTAS", 716f),
+        FontVariation.Setting("YTLC", 490f),
     ),
 )
 
 val Sans = FontFamily(flex(400), flex(500), flex(600), flex(700))
 
-val TitleFont = FontFamily(
-    Font(R.font.gabarito, FontWeight.Black, variationSettings = FontVariation.Settings(FontVariation.weight(900))),
-)
-
-val NumFont = FontFamily(
-    Font(R.font.rubik, FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
-    Font(R.font.rubik, FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
-)
+/** The big clock: the lock screen's thin figures. */
+val ClockFont = FontFamily(flex(300, axis = 260, grade = 0f))
 
 private fun symbols(fill: Float) = FontFamily(
     Font(

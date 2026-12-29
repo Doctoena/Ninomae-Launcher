@@ -5,48 +5,42 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.border
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -54,340 +48,365 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * O2c · The deck: a glass rail of toggles down the right edge, a player tinted by its album art
- * (with brightness and volume inside it), then notifications grouped by app.
- * [p] is how far it's pulled down (0 closed, 1 open); pieces land one after another as it opens.
+ * The controls: a drawer pulled out of the bar. On the cover it's the full width, with notifications first, then the
+ * player, the sliders and the switches by your thumb; unfolded it hangs on the right as the desktop's sidebar does,
+ * the switches on top. [p] is how far it's pulled (0 closed, 1 open), read only while placing it.
  */
 @Composable
-fun Deck(st: HomeState, ui: Ui, p: Float, compact: Boolean, modifier: Modifier) {
+fun Deck(st: HomeState, ui: Ui, p: () -> Float, compact: Boolean, barH: Dp, modifier: Modifier) {
+    val media by Media.now.collectAsState()
+    Box(modifier.padding(top = barH).clipToBounds(), contentAlignment = Alignment.TopEnd) {
+        Column(
+            Modifier.then(if (compact) Modifier.fillMaxWidth() else Modifier.width(352.dp + FLARE))
+                .heightIn(max = with(LocalDensity.current) { ui.screenHpx.toDp() } - barH - 56.dp)
+                .layout { m, c ->
+                    val it = m.measure(c)
+                    layout(it.width, it.height) { it.place(0, -((1f - p()) * it.height).roundToInt()) }
+                }
+                .edgeGlass(st, fromTop = true, flareStart = if (compact) 0.dp else FLARE)
+                .deckDrag(ui)
+                .padding(start = if (compact) 12.dp else FLARE + 12.dp, end = 12.dp, top = 8.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            val notes: @Composable () -> Unit = { Box(Modifier.weight(1f, fill = false)) { Notifications(st, ui) } }
+            if (compact) {
+                notes()
+                media?.let { PlayerPieces(it) { ui.close() } }
+                Sliders(st)
+                Switches(st, ui)
+            } else {
+                Switches(st, ui)
+                Sliders(st)
+                media?.let { PlayerPieces(it) { ui.close() } }
+                notes()
+            }
+        }
+    }
+}
+
+/** Drag the open drawer up to put it away. */
+private fun Modifier.deckDrag(ui: Ui): Modifier = pointerInput(Unit) {
+    val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
+    detectVerticalDragGestures(
+        onDragStart = { vt.resetTracking(); ui.gesturing = true },
+        onDragEnd = { ui.settleDeck(vt.calculateVelocity().y) },
+        onDragCancel = { ui.settleDeck(0f) },
+    ) { c, dy ->
+        // Its own movement is taken back out, so the speed is the finger's.
+        vt.addPosition(c.uptimeMillis, c.position + Offset(0f, (ui.deck - 1f) * size.height))
+        ui.deck = (ui.deck + dy / size.height).coerceIn(0f, 1f)
+    }
+}
+
+// ---------------------------------------------------------------- sliders and switches
+
+@Composable
+private fun Sliders(st: HomeState) {
+    val ctx = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(GAP)) {
+        if (st.canWrite) SliderPieces("brightness_6", Status.brightness, "${(Status.brightness * 100).roundToInt()}%") { Actions.setBrightness(ctx, it) }
+        else Row(
+            Modifier.fillMaxWidth().height(44.dp).flat(rowEnds(true, true)).clickable { Actions.openWriteSettings(ctx) }.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Glyph("brightness_6", size = 20.dp, color = LocalPal.current.acc, fill = true)
+            Spacer(Modifier.width(12.dp))
+            Lbl("Allow changing the brightness", size = 13.5.sp)
+        }
+        SliderPieces(if (Status.volume < 0.01f) "volume_off" else "volume_up", Status.volume, "${(Status.volume * 100).roundToInt()}%") { Actions.setVolume(ctx, it) }
+    }
+}
+
+/** An icon, a track and a figure as three joined pieces. Drag or tap anywhere on the track. */
+@Composable
+private fun SliderPieces(glyph: String, value: Float, figure: String, onChange: (Float) -> Unit) {
+    val pal = LocalPal.current
+    val v by animateFloatAsState(value.coerceIn(0f, 1f), spring(stiffness = 1400f), label = "slider")
+    Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+        Box(Modifier.width(48.dp).fillMaxHeight().flat(rowEnds(true, false)), contentAlignment = Alignment.Center) { Glyph(glyph, size = 20.dp, color = pal.acc, fill = true) }
+        Box(Modifier.weight(1f).fillMaxHeight().flat(rowEnds(false, false)).padding(horizontal = 8.dp)) {
+            Canvas(Modifier.fillMaxSize().slideToSet(onChange).padding(horizontal = 8.dp)) {
+                val y = size.height / 2
+                val w = 6.dp.toPx()
+                val x = size.width * v
+                drawLine(pal.fg.copy(alpha = 0.14f), Offset(0f, y), Offset(size.width, y), w, StrokeCap.Round)
+                drawLine(pal.acc, Offset(0f, y), Offset(x, y), w, StrokeCap.Round)
+                drawCircle(pal.fg, 8.dp.toPx(), Offset(x, y))
+            }
+        }
+        Box(Modifier.width(60.dp).fillMaxHeight().flat(rowEnds(false, true)), contentAlignment = Alignment.Center) { Lbl(figure, size = 13.sp, weight = FontWeight.SemiBold) }
+    }
+}
+
+@Composable
+private fun Switches(st: HomeState, ui: Ui) {
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    fun tick() = view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    Column(verticalArrangement = Arrangement.spacedBy(GAP)) {
+        Row(Modifier.fillMaxWidth().height(60.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            BigSwitch("wifi", "Internet", if (Status.wifi) "Wi-Fi" else if (Status.signal >= 0) "Mobile data" else "Off", Status.wifi, corners(OUTER, INNER, INNER, INNER)) { tick(); Actions.wifi(ctx) }
+            BigSwitch("bluetooth", "Bluetooth", if (Status.bt) "On" else "Off", Status.bt, corners(INNER, OUTER, INNER, INNER)) { tick(); Actions.bluetooth(ctx) }
+        }
+        Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            listOf<Triple<String, Boolean, () -> Unit>>(
+                Triple("do_not_disturb_on", Status.dnd) { Actions.toggleDnd(ctx) },
+                Triple("flashlight_on", Status.torch) { Actions.toggleTorch(ctx) },
+                Triple("screen_rotation", Status.rotate) { Actions.toggleRotate(ctx) },
+                Triple("location_on", Status.location) { Actions.location(ctx) },
+                Triple("screenshot_region", false) { ui.close(); Actions.global(ctx, AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT, 550) },
+                Triple("lock", false) { ui.close(); Actions.global(ctx, AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN, 250) },
+            ).forEach { (glyph, on, go) ->
+                IconPiece(glyph, rowEnds(false, false), Modifier.weight(1f).fillMaxHeight(), if (on) Tone.Solid else Tone.Plain) { tick(); go() }
+            }
+        }
+        Row(Modifier.fillMaxWidth().height(42.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            WordPiece("tune", "Launcher", corners(INNER, INNER, INNER, OUTER)) { ui.layer = Layer.Settings }
+            WordPiece("settings", "Phone", rowEnds(false, false)) { ui.close(); Actions.androidSettings(ctx) }
+            WordPiece("power_settings_new", "Power", corners(INNER, INNER, OUTER, INNER)) { ui.close(); Actions.global(ctx, AccessibilityService.GLOBAL_ACTION_POWER_DIALOG) }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.BigSwitch(glyph: String, name: String, state: String, on: Boolean, shape: Shape, onClick: () -> Unit) {
+    val pal = LocalPal.current
+    Row(
+        Modifier.weight(1f).fillMaxHeight().flat(shape, if (on) Tone.Lit else Tone.Plain).clickable(onClick = onClick).padding(start = 11.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Disc(glyph, on)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Lbl(name, size = 14.sp, weight = FontWeight.SemiBold)
+            Lbl(state, size = 12.sp, color = pal.sub)
+        }
+        Glyph("chevron_right", size = 18.dp, color = pal.sub)
+    }
+}
+
+@Composable
+private fun RowScope.WordPiece(glyph: String, word: String, shape: Shape, onClick: () -> Unit) {
+    Row(
+        Modifier.weight(1f).fillMaxHeight().flat(shape).clickable(onClick = onClick),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(glyph, size = 17.dp, color = LocalPal.current.acc)
+        Spacer(Modifier.width(7.dp))
+        Lbl(word, size = 13.sp, weight = FontWeight.Medium)
+    }
+}
+
+// ---------------------------------------------------------------- the player
+
+/** Cover and names, then previous, pause and next, with the song's place under them. */
+@Composable
+fun PlayerPieces(m: MediaNow, first: Boolean = true, last: Boolean = true, slim: Boolean = false, opened: () -> Unit = {}) {
+    val pal = LocalPal.current
+    val ctx = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(GAP)) {
+        // Slim (on a widget): the song's place is a line under its name instead of a piece of its own.
+        val long = m.duration > 0 && !slim
+        val foot = if (long || !last) INNER else OUTER
+        val top = if (first) OUTER else INNER
+        Row(Modifier.fillMaxWidth().height(if (slim) 68.dp else 58.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            Row(
+                Modifier.weight(1f).fillMaxHeight().flat(corners(top, INNER, INNER, foot))
+                    .clickable(enabled = m.controller.sessionActivity != null) { m.controller.sessionActivity?.let { opened(); NotifService.sendPending(ctx, it) } }
+                    .padding(start = 8.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Cover(m.art, 42.dp, Modifier.clip(RoundedCornerShape(13.dp)))
+                Spacer(Modifier.width(11.dp))
+                Column {
+                    Lbl(m.title, size = 14.sp, weight = FontWeight.SemiBold)
+                    Lbl(m.artist.ifBlank { m.app }, size = 12.sp, color = pal.sub)
+                    if (slim && m.duration > 0) SongLine(m)
+                }
+            }
+            IconPiece("skip_previous", rowEnds(false, false), Modifier.width(48.dp).fillMaxHeight(), size = 22.dp, fill = true) { Media.prev() }
+            IconPiece(if (m.playing) "pause" else "play_arrow", rowEnds(false, false), Modifier.width(54.dp).fillMaxHeight(), Tone.Solid, 24.dp) { Media.toggle() }
+            IconPiece("skip_next", corners(INNER, top, foot, INNER), Modifier.width(48.dp).fillMaxHeight(), size = 22.dp, fill = true) { Media.next() }
+        }
+        if (long) SongPlace(m, last)
+    }
+}
+
+/** How far into the song it is, as a thin line. Only the line's drawing follows the time. */
+@Composable
+private fun SongLine(m: MediaNow) {
+    val pal = LocalPal.current
+    val pos = rememberPosition(m)
+    Canvas(Modifier.padding(top = 7.dp).fillMaxWidth().height(3.dp)) {
+        val y = size.height / 2
+        drawLine(pal.fg.copy(alpha = 0.14f), Offset(y, y), Offset(size.width - y, y), size.height, StrokeCap.Round)
+        drawLine(pal.acc, Offset(y, y), Offset((size.width * (pos.value.toFloat() / m.duration).coerceIn(0f, 1f)).coerceAtLeast(y), y), size.height, StrokeCap.Round)
+    }
+}
+
+/** Where the song is, ticking once a second while it plays (only this redraws). Drag to seek. */
+@Composable
+private fun SongPlace(m: MediaNow, last: Boolean) {
+    val pal = LocalPal.current
+    var seekTo by remember(m) { mutableLongStateOf(-1L) }
+    val ticking by rememberPosition(m)
+    val pos = if (seekTo >= 0) seekTo else ticking
+    Row(Modifier.fillMaxWidth().height(34.dp).flat(stackEnds(false, last)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Lbl(mmss(pos), size = 12.sp, color = pal.sub)
+        Canvas(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 6.dp).slideToSet { v -> val t = (v * m.duration).toLong(); seekTo = t; Media.seek(t) }.padding(horizontal = 6.dp)) {
+            val y = size.height / 2
+            drawLine(pal.fg.copy(alpha = 0.14f), Offset(0f, y), Offset(size.width, y), 4.dp.toPx(), StrokeCap.Round)
+            drawLine(pal.acc, Offset(0f, y), Offset(size.width * (pos.toFloat() / m.duration).coerceIn(0f, 1f), y), 4.dp.toPx(), StrokeCap.Round)
+        }
+        Lbl(mmss(m.duration), size = 12.sp, color = pal.sub)
+    }
+}
+
+// ---------------------------------------------------------------- notifications
+
+/**
+ * One joined stack, newest first: a header with how many and a clear button, the newest one lit and open with what
+ * you can do about it, the rest a line each. Tap a line to open it up, swipe any of them away.
+ */
+@Composable
+private fun Notifications(st: HomeState, ui: Ui) {
     val pal = LocalPal.current
     val ctx = LocalContext.current
     val notes by NotifService.notes.collectAsState()
-    val groups = remember(notes) { notes.groupBy { it.pkg }.values.toList() }
-    val media by Media.now.collectAsState()
-    val density = LocalDensity.current
-
-    // Each piece trails the one before it, so the deck lands in order from the top.
-    fun Modifier.landing(i: Int): Modifier = graphicsLayer {
-        val lag = (i * 0.07f).coerceAtMost(0.5f)
-        val local = ((p - lag) / (1f - lag)).coerceIn(0f, 1f)
-        alpha = local
-        translationY = -(1f - local) * with(density) { (60 + i * 18).dp.toPx() }
-    }
-
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            // ---------- the player, with brightness and volume inside it ----------
-            PlayerCard(st, media, compact, Modifier.landing(1))
-            if (!st.canWrite) {
-                Lbl(
-                    "Allow changing system settings to use brightness",
-                    Modifier.landing(1).clickable { Actions.openWriteSettings(ctx) }.padding(start = 6.dp),
-                    size = 12.sp, color = pal.acc,
-                )
-            }
-
-            // ---------- notifications, grouped by app ----------
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp).height(34.dp).landing(2), verticalAlignment = Alignment.CenterVertically) {
-                Title("Notifications", Modifier.weight(1f).padding(start = 6.dp), size = 19.sp, color = Color.White)
+    var picked by remember { mutableStateOf<String?>(null) }
+    val open = picked?.takeIf { k -> notes.any { it.key == k } } ?: notes.firstOrNull()?.key
+    Column(verticalArrangement = Arrangement.spacedBy(GAP)) {
+        Row(Modifier.fillMaxWidth().height(42.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            Row(
+                Modifier.weight(1f).fillMaxHeight().flat(corners(OUTER, if (notes.isEmpty()) OUTER else INNER, INNER, INNER)).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Lbl("Notifications", size = 14.sp, weight = FontWeight.SemiBold)
                 if (notes.isNotEmpty()) {
-                    Lbl(
-                        "Clear all",
-                        Modifier.clip(RoundedCornerShape(Rad.segment)).clickable { NotifService.clearAll() }.padding(horizontal = 8.dp, vertical = 6.dp),
-                        size = 13.5.sp, color = pal.acc, weight = FontWeight.SemiBold,
-                    )
-                }
-            }
-            Box(Modifier.weight(1f).fillMaxWidth().landing(3)) {
-                when {
-                    !st.notifAccess -> Column(
-                        Modifier.fillMaxWidth().frosted(st, RoundedCornerShape(22.dp), wash = 0.34f, edge = 0.2f).padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Title("See notifications and music here", size = 15.sp)
-                        Lbl("Allow notification access for Ninomae Home.", size = 13.sp, color = pal.sub, maxLines = 2)
-                        AccentButton("Allow") { Actions.openListenerSettings(ctx) }
-                    }
-                    groups.isEmpty() -> Row(
-                        Modifier.fillMaxWidth().height(56.dp).frosted(st, RoundedCornerShape(22.dp), wash = 0.34f, edge = 0.2f).padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Glyph("notifications_off", size = 20.dp, color = pal.acc)
-                        Spacer(Modifier.width(12.dp))
-                        Lbl("All caught up", color = pal.sub)
-                    }
-                    else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(groups, key = { it.first().pkg }) { g -> NoteGroup(st, ui, g) }
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.height(20.dp).clip(CircleShape).background(pal.fg.copy(alpha = 0.12f)).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                        Lbl("${notes.size}", size = 12.sp)
                     }
                 }
             }
+            if (notes.isNotEmpty()) IconPiece("clear_all", corners(INNER, OUTER, INNER, INNER), Modifier.width(50.dp).fillMaxHeight()) { NotifService.clearAll() }
         }
-        Rail(st, ui, Modifier.landing(0))
-    }
-}
-
-/** Brightness and volume as thick bars; inside the player when something plays, else on their own glass. */
-@Composable
-private fun Sliders(st: HomeState, track: Color) {
-    val ctx = LocalContext.current
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.weight(1f)) { ThickBar(Status.brightness, "light_mode", "Brightness", st.canWrite, track) { Actions.setBrightness(ctx, it) } }
-        Box(Modifier.weight(1f)) {
-            ThickBar(Status.volume, if (Status.volume < 0.01f) "volume_off" else "volume_up", "Media", true, track) { Actions.setVolume(ctx, it) }
-        }
-    }
-}
-
-/** The player, tinted by a blur of its own album art. Seek by dragging the progress bar. */
-@Composable
-private fun PlayerCard(st: HomeState, m: MediaNow?, compact: Boolean, modifier: Modifier) {
-    val pal = LocalPal.current
-    val shape = RoundedCornerShape(26.dp)
-    if (m == null) {
-        Box(modifier.fillMaxWidth().frosted(st, shape, wash = 0.34f, edge = 0.2f).padding(10.dp)) { Sliders(st, Color.White.copy(alpha = 0.10f)) }
-        return
-    }
-    val art = m.art
-    Box(
-        modifier.fillMaxWidth().then(
-            if (art != null) Modifier.clip(shape) else Modifier.frosted(st, shape, wash = 0.22f, edge = 0.2f).background(pal.acc.copy(alpha = 0.10f)),
-        ),
-    ) {
-        if (art != null) {
-            androidx.compose.foundation.Image(
-                art, null,
-                Modifier.matchParentSize().blur(36.dp, androidx.compose.ui.draw.BlurredEdgeTreatment.Rectangle),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-            )
-            Box(Modifier.matchParentSize().background(pal.l0.copy(alpha = 0.5f)).border(1.dp, Color.White.copy(alpha = 0.2f), shape))
-        }
-        Column(Modifier.padding(14.dp)) {
-            val artSize = if (compact) 96.dp else 200.dp
-            Row {
-                Cover(art, artSize)
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f).height(artSize), verticalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                        Lbl("NOW PLAYING · ${m.app.uppercase()}", size = 11.sp, color = pal.acc, weight = FontWeight.Bold)
-                        Spacer(Modifier.height(4.dp))
-                        Lbl(m.title, size = if (compact) 20.sp else 30.sp, weight = FontWeight.Black, family = TitleFont, maxLines = if (compact) 1 else 2)
-                        Lbl(m.artist, size = if (compact) 13.sp else 16.sp, color = pal.sub, weight = FontWeight.Medium)
-                    }
-                    if (!compact) {
-                        Column {
-                            Progress(m)
-                            Spacer(Modifier.height(14.dp))
-                            Controls(m)
+        when {
+            !st.notifAccess -> Column(
+                Modifier.fillMaxWidth().flat(stackEnds(false, true), Tone.Lit).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Lbl("Notification access lets Ninomae Launcher show notifications and what's playing here", size = 13.5.sp, maxLines = 2)
+                Pill("Allow", 34.dp) { Actions.openListenerSettings(ctx) }
+            }
+            notes.isEmpty() -> Row(
+                Modifier.fillMaxWidth().height(48.dp).flat(stackEnds(false, true)).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Glyph("done_all", size = 18.dp, color = pal.acc)
+                Spacer(Modifier.width(12.dp))
+                Lbl("All caught up", size = 13.5.sp, color = pal.sub)
+            }
+            else -> LazyColumn(Modifier.clip(corners(INNER, INNER, OUTER, OUTER)), verticalArrangement = Arrangement.spacedBy(GAP)) {
+                itemsIndexed(notes, key = { _, n -> n.key }) { i, n ->
+                    Box(Modifier.animateItem()) {
+                        SwipeAway(onGone = { NotifService.dismiss(n) }) {
+                            val shape = stackEnds(false, i == notes.lastIndex)
+                            if (n.key == open) OpenNote(st, ui, n, shape) else NoteLine(st, n, shape) { picked = n.key }
                         }
                     }
                 }
             }
-            if (compact) {
-                Spacer(Modifier.height(12.dp))
-                Progress(m)
-                Spacer(Modifier.height(10.dp))
-                Controls(m)
-            }
-            Spacer(Modifier.height(14.dp))
-            Sliders(st, Color.White.copy(alpha = 0.12f))
-        }
-    }
-}
-
-/** Where the song is, ticking once a second while it plays (only this bar redraws). Drag to seek. */
-@Composable
-private fun Progress(m: MediaNow) {
-    val pal = LocalPal.current
-    if (m.duration <= 0) return
-    var seekTo by remember(m) { mutableLongStateOf(-1L) }
-    val ticking by rememberPosition(m)
-    val pos = if (seekTo >= 0) seekTo else ticking
-    val f = (pos.toFloat() / m.duration).coerceIn(0f, 1f)
-    Column {
-        Box(
-            Modifier.fillMaxWidth().height(18.dp).slideToSet { v -> val t = (v * m.duration).toLong(); seekTo = t; Media.seek(t) },
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)))
-            Box(Modifier.fillMaxWidth(f).height(5.dp).clip(CircleShape).background(pal.acc))
-        }
-        Row {
-            Num(mmss(pos), size = 11.5.sp, color = pal.sub)
-            Spacer(Modifier.weight(1f))
-            Num(mmss(m.duration), size = 11.5.sp, color = pal.sub)
         }
     }
 }
 
 @Composable
-private fun Controls(m: MediaNow) {
-    val pal = LocalPal.current
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        IconButton("skip_previous", 44.dp, pal.fg) { Media.prev() }
-        Box(
-            Modifier.size(72.dp, 52.dp).clip(RoundedCornerShape(18.dp)).background(pal.acc).pressScale().clickable { Media.toggle() },
-            contentAlignment = Alignment.Center,
-        ) { Glyph(if (m.playing) "pause" else "play_arrow", size = 30.dp, color = pal.ink, fill = true) }
-        IconButton("skip_next", 44.dp, pal.fg) { Media.next() }
-    }
-}
-
-/** OSD-style thick bar: filled to the value, icon and name inside, number at the end. Drag or tap anywhere. */
-@Composable
-private fun ThickBar(value: Float, glyph: String, label: String, enabled: Boolean, track: Color, onChange: (Float) -> Unit) {
-    val pal = LocalPal.current
-    val v = value.coerceIn(0f, 1f)
-    val shown by animateFloatAsState(v, spring(stiffness = 900f), label = "bar")
-    val shape = RoundedCornerShape(16.dp)
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .clip(shape)
-            .background(track)
-            .then(if (enabled) Modifier.slideToSet(onChange) else Modifier),
-    ) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(shown).clip(shape).background(if (enabled) pal.acc else pal.sub.copy(alpha = 0.4f)))
-        Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Glyph(glyph, size = 20.dp, color = if (shown > 0.1f) pal.ink else pal.fg, fill = true)
-            Spacer(Modifier.width(8.dp))
-            Lbl(label, Modifier.weight(1f), size = 13.5.sp, color = if (shown > 0.42f) pal.ink else pal.fg, weight = FontWeight.SemiBold)
-            Num("${(v * 100).roundToInt()}", size = 13.sp, color = if (shown > 0.94f) pal.ink else pal.sub)
-        }
-    }
-}
-
-/** The rail: time and battery, the toggles in groups, then launcher settings, Android settings and power. */
-@Composable
-private fun Rail(st: HomeState, ui: Ui, modifier: Modifier) {
-    val pal = LocalPal.current
-    val ctx = LocalContext.current
-    val now = rememberNow()
-    Column(
-        modifier.width(64.dp).fillMaxHeight().frosted(st, RoundedCornerShape(26.dp), wash = 0.4f, edge = 0.2f).padding(vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Title(clockText(now), size = 15.sp)
-        Num("${Status.battery}%", size = 11.sp, color = pal.sub)
-        Spacer(Modifier.height(10.dp))
-        val groups = listOf(
-            listOf(
-                Triple("wifi", Status.wifi) { Actions.wifi(ctx) },
-                Triple("bluetooth", Status.bt) { Actions.bluetooth(ctx) },
-                Triple("location_on", Status.location) { Actions.location(ctx) },
-            ),
-            listOf(
-                Triple("do_not_disturb_on", Status.dnd) { Actions.toggleDnd(ctx) },
-                Triple("screen_rotation", Status.rotate) { Actions.toggleRotate(ctx) },
-                Triple("flashlight_on", Status.torch) { Actions.toggleTorch(ctx) },
-            ),
-            listOf(
-                Triple("screenshot_region", false) { ui.close(); Actions.global(ctx, AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT, 550) },
-                Triple("lock", false) { ui.close(); Actions.global(ctx, AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN, 250) },
-            ),
-        )
-        groups.forEachIndexed { i, g ->
-            if (i > 0) RailLine()
-            g.forEach { (glyph, on, go) -> RailToggle(glyph, on, go) }
-        }
-        Spacer(Modifier.weight(1f))
-        RailLine()
-        RailButton("tune") { ui.layer = Layer.Settings }
-        RailButton("settings") { ui.close(); Actions.androidSettings(ctx) }
-        RailButton("power_settings_new") { ui.close(); Actions.global(ctx, AccessibilityService.GLOBAL_ACTION_POWER_DIALOG) }
-    }
-}
-
-@Composable
-private fun RailLine() = Box(Modifier.padding(vertical = 6.dp).size(28.dp, 1.dp).background(Color.White.copy(alpha = 0.18f)))
-
-@Composable
-private fun RailToggle(glyph: String, on: Boolean, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    val view = LocalView.current
-    val bg by androidx.compose.animation.animateColorAsState(if (on) pal.acc else Color.Transparent, label = "tg")
-    Box(
-        Modifier.padding(vertical = 3.dp).size(48.dp).clip(RoundedCornerShape(16.dp)).background(bg).pressScale()
-            .clickable { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); onClick() },
-        contentAlignment = Alignment.Center,
-    ) { Glyph(glyph, size = 22.dp, color = if (on) pal.ink else pal.fg, fill = on) }
-}
-
-@Composable
-private fun RailButton(glyph: String, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    Box(
-        Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Glyph(glyph, size = 21.dp, color = pal.acc) }
-}
-
-/**
- * One app's notifications. A single one is a card; several get a joined header (icon, app, count)
- * with a row each under it. Swipe sideways to clear the lot.
- */
-@Composable
-private fun NoteGroup(st: HomeState, ui: Ui, group: List<Note>) {
-    val pal = LocalPal.current
-    val ctx = LocalContext.current
-    val big = 22.dp
-    val j = Rad.joined
-    SwipeAway(onGone = { group.forEach { NotifService.dismiss(it) } }) {
-        if (group.size == 1) {
-            NoteRow(st, ui, group.first(), RoundedCornerShape(big), header = true)
-        } else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val n = group.first()
-            val app = st.byPkg[n.pkg]
-            Row(
-                Modifier.fillMaxWidth().height(42.dp).frosted(st, corners(big, big, j, j), wash = 0.4f, edge = 0.2f).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (app == null && n.icon != null) androidx.compose.foundation.Image(n.icon, null, Modifier.size(24.dp)) else AppIcon(app, 24.dp)
-                Spacer(Modifier.width(10.dp))
-                Lbl(n.app, size = 13.sp, weight = FontWeight.SemiBold)
-                Spacer(Modifier.width(8.dp))
-                Box(Modifier.height(18.dp).clip(RoundedCornerShape(9.dp)).background(pal.acc).padding(horizontal = 7.dp), contentAlignment = Alignment.Center) {
-                    Num("${group.size}", size = 11.sp, color = pal.ink)
-                }
-                Spacer(Modifier.weight(1f))
-                Lbl(ago(n.time), size = 11.5.sp, color = pal.sub)
-            }
-            group.forEachIndexed { i, note ->
-                NoteRow(st, ui, note, corners(j, j, if (i == group.lastIndex) big else j, if (i == group.lastIndex) big else j), header = false)
-            }
-        }
-    }
-}
-
-/** A notification on glass: with its app's icon and name ([header]) when it stands alone, else just who and what. */
-@Composable
-private fun NoteRow(st: HomeState, ui: Ui, n: Note, shape: Shape, header: Boolean) {
-    val pal = LocalPal.current
-    val ctx = LocalContext.current
+private fun NoteIcon(st: HomeState, n: Note, size: Dp) {
     val app = st.byPkg[n.pkg]
+    if (app != null) GlassIcon(app, size)
+    else if (n.icon != null) androidx.compose.foundation.Image(n.icon, null, Modifier.size(size).clip(iconShape(size)))
+    else AppIcon(null, size)
+}
+
+@Composable
+private fun NoteLine(st: HomeState, n: Note, shape: Shape, onClick: () -> Unit) {
+    val pal = LocalPal.current
     Row(
-        Modifier.fillMaxWidth().frosted(st, shape, wash = 0.34f, edge = 0.2f).clickable { ui.close(); NotifService.open(ctx, n) }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().height(48.dp).flat(shape).clickable(onClick = onClick).padding(start = 12.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (header) {
-            if (app == null && n.icon != null) androidx.compose.foundation.Image(n.icon, null, Modifier.size(38.dp)) else AppIcon(app, 38.dp)
+        NoteIcon(st, n, 28.dp)
+        Spacer(Modifier.width(11.dp))
+        Lbl(n.title, Modifier.weight(1f, fill = false), size = 13.5.sp, weight = FontWeight.SemiBold)
+        Spacer(Modifier.width(8.dp))
+        Lbl(n.text.replace('\n', ' '), Modifier.weight(1f), size = 13.sp, color = pal.sub)
+        Spacer(Modifier.width(8.dp))
+        Lbl(ago(n.time), size = 12.sp, color = pal.sub)
+    }
+}
+
+/** The open notification: who and what in full, then its actions as joined pieces. Reply turns them into a field. */
+@Composable
+private fun OpenNote(st: HomeState, ui: Ui, n: Note, shape: Shape) {
+    val pal = LocalPal.current
+    val ctx = LocalContext.current
+    var replying by remember(n.key) { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth().flat(shape, Tone.Lit).clickable { ui.close(); NotifService.open(ctx, n) }.padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            NoteIcon(st, n, 40.dp)
             Spacer(Modifier.width(12.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            if (header) Row {
-                Lbl(n.app, Modifier.weight(1f), size = 11.5.sp, color = pal.sub, weight = FontWeight.SemiBold)
-                Lbl(ago(n.time), size = 11.5.sp, color = pal.sub)
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Lbl(n.title, Modifier.weight(1f, fill = false), size = 14.5.sp, weight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(8.dp))
+                    Lbl(if (n.title == n.app) ago(n.time) else "${n.app} · ${ago(n.time)}", size = 12.sp, color = pal.sub)
+                }
+                if (n.text.isNotBlank()) Lbl(n.text, size = 13.5.sp, maxLines = 3)
             }
-            Lbl(n.title, size = 14.sp, weight = FontWeight.SemiBold)
-            if (n.text.isNotBlank()) Lbl(n.text, size = 13.5.sp, color = pal.sub, maxLines = 2)
-            if (n.actions.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    n.actions.take(3).forEach { (title, intent) -> PlainButton(title, height = 30.dp) { NotifService.sendPending(ctx, intent) } }
+        }
+        if (replying && n.reply != null) ReplyField(n.reply) { replying = false }
+        else {
+            val acts = buildList<Pair<String, () -> Unit>> {
+                n.reply?.let { r -> add(r.title to { replying = true }) }
+                n.actions.take(if (n.reply != null) 2 else 3).forEach { (title, intent) -> add(title to { NotifService.sendPending(ctx, intent) }) }
+            }
+            if (acts.isNotEmpty()) Row(Modifier.fillMaxWidth().height(36.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                acts.forEachIndexed { i, (title, go) ->
+                    Box(Modifier.weight(1f).fillMaxHeight().flat(rowEnds(i == 0, i == acts.lastIndex, 16.dp)).clickable(onClick = go).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                        Lbl(title, size = 13.sp, weight = FontWeight.Medium)
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReplyField(r: Reply, onDone: () -> Unit) {
+    val pal = LocalPal.current
+    val ctx = LocalContext.current
+    var text by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    fun send() {
+        if (text.isBlank()) { onDone(); return }
+        if (NotifService.answer(ctx, r, text.trim())) onDone()
+        else android.widget.Toast.makeText(ctx, "Couldn't send it", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    Row(Modifier.fillMaxWidth().height(40.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+        Box(Modifier.weight(1f).fillMaxHeight().flat(rowEnds(true, false, 16.dp)).padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
+            BasicTextField(
+                text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
+                textStyle = TextStyle(color = pal.fg, fontSize = 14.sp, fontFamily = Sans),
+                cursorBrush = SolidColor(pal.acc),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send, capitalization = KeyboardCapitalization.Sentences),
+                keyboardActions = KeyboardActions(onSend = { send() }),
+                decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (text.isEmpty()) Lbl("Reply", color = pal.sub); inner() } },
+            )
+        }
+        IconPiece(if (text.isBlank()) "close" else "send", rowEnds(false, true, 16.dp), Modifier.width(48.dp).fillMaxHeight(), if (text.isBlank()) Tone.Plain else Tone.Solid, 18.dp) { send() }
     }
 }
 

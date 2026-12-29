@@ -35,6 +35,9 @@ object Status {
     var location by mutableStateOf(false)
     var dnd by mutableStateOf(false)
     var rotate by mutableStateOf(false)
+    /** Mobile signal, 0 to 4 (-1 without a SIM), and whether the phone is on silent or vibrate. */
+    var signal by mutableIntStateOf(-1)
+    var silent by mutableStateOf(false)
     var volume by mutableFloatStateOf(0f)
     var brightness by mutableFloatStateOf(0f)
 
@@ -59,6 +62,7 @@ object Status {
                 BluetoothAdapter.ACTION_STATE_CHANGED -> readBt(c)
                 NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> readDnd(c)
                 "android.media.VOLUME_CHANGED_ACTION" -> readVolume(c)
+                AudioManager.RINGER_MODE_CHANGED_ACTION -> readRinger(c)
                 android.location.LocationManager.PROVIDERS_CHANGED_ACTION -> readLocation(c)
             }
         }
@@ -81,6 +85,15 @@ object Status {
 
     private var observer: ContentObserver? = null
 
+    private var phone: android.telephony.TelephonyManager? = null
+    private val signalCb = object : android.telephony.TelephonyCallback(), android.telephony.TelephonyCallback.SignalStrengthsListener {
+        override fun onSignalStrengthsChanged(s: android.telephony.SignalStrength) = readSignal(s)
+    }
+
+    private fun readSignal(s: android.telephony.SignalStrength?) {
+        signal = if (phone?.simState == android.telephony.TelephonyManager.SIM_STATE_READY) s?.level ?: -1 else -1
+    }
+
     fun start(ctx: Context) {
         if (started) return
         started = true
@@ -89,6 +102,7 @@ object Status {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
             addAction("android.media.VOLUME_CHANGED_ACTION")
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
             addAction(android.location.LocationManager.PROVIDERS_CHANGED_ACTION)
         }
         ContextCompat.registerReceiver(ctx, receiver, f, ContextCompat.RECEIVER_EXPORTED)
@@ -113,7 +127,11 @@ object Status {
             ctx.contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION), false, it)
         }
 
-        readBt(ctx); readDnd(ctx); readVolume(ctx); readSettings(ctx); readLocation(ctx)
+        phone = ctx.getSystemService(android.telephony.TelephonyManager::class.java)?.also { p ->
+            runCatching { readSignal(p.signalStrength); p.registerTelephonyCallback(ctx.mainExecutor, signalCb) }
+        }
+
+        readRinger(ctx); readBt(ctx); readDnd(ctx); readVolume(ctx); readSettings(ctx); readLocation(ctx)
     }
 
     fun stop(ctx: Context) {
@@ -122,6 +140,7 @@ object Status {
         runCatching { ctx.unregisterReceiver(receiver) }
         runCatching { cm?.unregisterNetworkCallback(net) }
         runCatching { cam?.unregisterTorchCallback(torchCb) }
+        runCatching { phone?.unregisterTelephonyCallback(signalCb) }
         observer?.let { runCatching { ctx.contentResolver.unregisterContentObserver(it) } }
         observer = null
     }
@@ -136,6 +155,10 @@ object Status {
 
     private fun readDnd(c: Context) {
         dnd = c.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
+    }
+
+    private fun readRinger(c: Context) {
+        silent = c.getSystemService(AudioManager::class.java).ringerMode != AudioManager.RINGER_MODE_NORMAL
     }
 
     fun readVolume(c: Context) {

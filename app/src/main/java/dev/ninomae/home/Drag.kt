@@ -95,7 +95,7 @@ fun cellUnderFinger(ui: Ui): Pair<Int, Int>? {
     return ((p.x - r.left) / ui.cellW).toInt() to ((p.y - r.top) / ui.cellH).toInt()
 }
 
-fun overRemoveZone(ui: Ui): Boolean = ui.dragPos.y < ui.gridRect.top && ui.gridRect != androidx.compose.ui.geometry.Rect.Zero
+fun overRemoveZone(ui: Ui): Boolean = ui.dragPos.y < ui.gridRect.top + ui.heldPx && ui.gridRect != androidx.compose.ui.geometry.Rect.Zero
 
 private fun performDrop(st: HomeState, ui: Ui) {
     val src = ui.drag?.src ?: return

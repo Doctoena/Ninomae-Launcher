@@ -99,14 +99,22 @@ fun homeToJson(items: List<HomeItem>): String {
 fun HomeState.pageCount(screen: Int): Int =
     (home.filter { it.screen == screen }.maxOfOrNull { it.page } ?: 0) + 1
 
+/** Rows the clock drawer covers on the cover screen's first page: nothing can sit under it. */
+const val CLOCK_ROWS = 2
+
+fun HomeState.heldRows(screen: Int, page: Int): Int = if (clockDrawer && screen == 1 && page == 0) CLOCK_ROWS else 0
+
+/** The clock widget steps aside on the page that has the clock drawer. It keeps its place for when the drawer is off. */
+fun HomeState.underDrawer(i: HomeItem): Boolean = heldRows(i.screen, i.page) > 0 && i.type == "nwidget" && i.kind == "clock"
+
 fun HomeState.itemAt(screen: Int, page: Int, x: Int, y: Int, ignore: String? = null): HomeItem? =
     home.firstOrNull {
-        it.id != ignore && it.screen == screen && it.page == page &&
+        it.id != ignore && it.screen == screen && it.page == page && !underDrawer(it) &&
             x >= it.x && x < it.x + it.w && y >= it.y && y < it.y + it.h
     }
 
 fun HomeState.fits(screen: Int, page: Int, x: Int, y: Int, w: Int, h: Int, ignore: String? = null): Boolean {
-    if (x < 0 || y < 0 || x + w > gridCols(screen) || y + h > gridRows(screen)) return false
+    if (x < 0 || y < heldRows(screen, page) || x + w > gridCols(screen) || y + h > gridRows(screen)) return false
     for (cx in x until x + w) for (cy in y until y + h) if (itemAt(screen, page, cx, cy, ignore) != null) return false
     return true
 }
@@ -132,7 +140,19 @@ internal fun HomeState.commit(items: List<HomeItem>) {
         mine.map { it.copy(page = used.indexOf(it.page)) }
     }
     home = fixed
+    // Whatever ended up under the clock drawer moves to the first free spot.
+    val under = home.filter { it.y < heldRows(it.screen, it.page) && !underDrawer(it) }
+    home = home - under.toSet()
+    under.forEach { m ->
+        val (p, x, y) = firstFree(m.screen, m.w, m.h)
+        home = home + m.copy(page = p, x = x, y = y)
+    }
     saveHome()
+}
+
+/** On start, and when the clock drawer is turned on: move anything it would cover. */
+fun HomeState.clearClockRows() {
+    if (home.any { it.y < heldRows(it.screen, it.page) && !underDrawer(it) }) commit(home)
 }
 
 fun HomeState.addAppToHome(key: String, screen: Int, page: Int = 0) {

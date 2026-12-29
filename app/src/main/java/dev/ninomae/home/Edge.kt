@@ -30,10 +30,10 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 
 /*
- * The edge sidebar (O2 · magnifier rail): slide up along the chosen edge of the home screen and a slim
+ * The edge sidebar: slide up along the chosen edge of the home screen and a slim
  * rail of your own apps grows out of that edge, at your thumb or in the middle. Keep the finger down and
- * glide (M1): the icon under it and its neighbours swell inside the rail, the one under it on a soft rose
- * glow, and its name sits in a bubble joined onto the rail. Lift to open it; lift anywhere else and the rail stays open for taps.
+ * glide: the icon under it and its neighbours swell inside the rail, the one under it on a lit piece, and
+ * its name sits in a bubble joined onto the rail. Lift to open it; lift anywhere else and the rail stays open for taps.
  */
 
 private val EDGE_W = 70.dp
@@ -114,7 +114,6 @@ fun EdgePanel(st: HomeState, ui: Ui, progress: () -> Float, open: (AppEntry) -> 
     val density = LocalDensity.current
     val items = remember(st.edgeApps, st.apps) { st.edgeList() }
     val right = st.edgeRight
-    val shape = if (right) corners(26.dp, 0.dp, 0.dp, 26.dp) else corners(0.dp, 26.dp, 26.dp, 0.dp)
     val top = with(density) { ui.edgeTop.toDp() }
     val side = if (right) Alignment.TopEnd else Alignment.TopStart
     val slide = Modifier.graphicsLayer {
@@ -126,27 +125,12 @@ fun EdgePanel(st: HomeState, ui: Ui, progress: () -> Float, open: (AppEntry) -> 
         Box(
             Modifier
                 .align(side)
-                .offset(y = top)
+                .offset(y = top - FLARE)
                 .width(if (items.isEmpty()) 170.dp else EDGE_W)
                 .then(slide),
         ) {
-            // The glass is its own layer behind the icons, so the rose glow isn't cut off at its edge.
-            Box(
-                Modifier.matchParentSize()
-                    .frosted(st, shape, wash = 0.40f, edge = 0.16f)
-                    // A thin rose line along the screen edge it came out of.
-                    .drawBehind {
-                        val lw = 3.dp.toPx()
-                        val inset = 12.dp.toPx()
-                        drawRoundRect(
-                            pal.acc.copy(alpha = 0.9f),
-                            topLeft = Offset(if (right) size.width - lw else 0f, inset),
-                            size = Size(lw, size.height - 2 * inset),
-                            cornerRadius = CornerRadius(lw / 2),
-                        )
-                    },
-            )
-            Column(Modifier.fillMaxWidth().padding(vertical = EDGE_PAD)) {
+            Box(Modifier.matchParentSize().sideGlass(st, right))
+            Column(Modifier.fillMaxWidth().padding(vertical = FLARE + EDGE_PAD)) {
                 if (items.isEmpty()) {
                     Box(Modifier.fillMaxWidth().height(EDGE_ROW).padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
                         Lbl("Hold an app → Add to edge", size = 12.sp, color = pal.sub, maxLines = 2)
@@ -169,15 +153,15 @@ fun EdgePanel(st: HomeState, ui: Ui, progress: () -> Float, open: (AppEntry) -> 
                     .then(slide)
                     .height(42.dp)
                     // Joined onto the rail: small corners on the side that meets it.
-                    .frosted(st, if (right) corners(21.dp, 6.dp, 6.dp, 21.dp) else corners(6.dp, 21.dp, 21.dp, 6.dp), wash = 0.55f, edge = 0.2f)
+                    .frosted(st, if (right) corners(21.dp, 6.dp, 6.dp, 21.dp) else corners(6.dp, 21.dp, 21.dp, 6.dp), wash = 0.78f, edge = 0.09f)
                     .padding(horizontal = 18.dp),
                 contentAlignment = Alignment.Center,
-            ) { Title(sel.label, size = 16.sp) }
+            ) { Lbl(sel.label, size = 15.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
         }
     }
 }
 
-/** One icon in the rail. [near] (0..1) is how much it swells, in place; the one under the finger glows rose behind. */
+/** One icon in the rail. [near] (0..1) is how much it swells, in place; the one under the finger sits on a lit piece. */
 @Composable
 private fun EdgeIcon(app: AppEntry, i: Int, near: Float, on: Boolean, progress: () -> Float, onClick: () -> Unit) {
     val pal = LocalPal.current
@@ -194,21 +178,17 @@ private fun EdgeIcon(app: AppEntry, i: Int, near: Float, on: Boolean, progress: 
                 alpha = e
                 translationY = (1f - e) * 10.dp.toPx()
             }
-            // A soft rose glow behind the icon under the finger.
             .drawBehind {
-                if (lit > 0.01f) drawCircle(
-                    androidx.compose.ui.graphics.Brush.radialGradient(
-                        listOf(pal.acc.copy(alpha = 0.55f * lit), pal.acc.copy(alpha = 0f)),
-                        center = center, radius = 32.dp.toPx(),
-                    ),
-                    radius = 32.dp.toPx(),
+                if (lit > 0.01f) drawRoundRect(
+                    pal.acc.copy(alpha = 0.24f * lit), topLeft = Offset(7.dp.toPx(), 0f),
+                    size = Size(size.width - 14.dp.toPx(), size.height), cornerRadius = CornerRadius(16.dp.toPx()),
                 )
             }
             .clickable(onClick = onClick, indication = null, interactionSource = null),
         contentAlignment = Alignment.Center,
     ) {
-        // 38 dp at rest, 50 under the finger: it stays inside the 70 dp rail and its 52 dp slot.
-        GlassIcon(app, (38f + 12f * k).dp)
+        // 34 dp at rest, 42 under the finger: it stays inside the 70 dp rail and its 52 dp slot.
+        PieceIcon(app, (34f + 8f * k).dp)
     }
 }
 
