@@ -1,6 +1,10 @@
 package dev.ninomae.home
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -24,6 +28,13 @@ data class DragSrc(
     /** Not on the home screen yet: dragged up from the things to add. */
     val fresh: Boolean = false,
 )
+
+/** It can be taken off where it's from, by letting go above the grid. */
+val DragSrc.removable: Boolean get() = item != null || folderId != null || fromDock
+
+/** How much of the clock drawer's content shows (0..1): it steps aside while the target to take something off is over it. */
+@Composable
+fun clockShown(ui: Ui): State<Float> = animateFloatAsState(if (!ui.editing && ui.drag?.src?.removable == true) 0f else 1f, tween(180), label = "clock")
 
 data class Hold(val src: DragSrc, val start: Offset)
 

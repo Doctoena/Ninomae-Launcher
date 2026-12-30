@@ -179,3 +179,20 @@ fun PairMenu(st: HomeState, ui: Ui) {
         MenuLine(MenuAction("delete", "Delete", danger = true) { ui.change(st, p.name, "deleted", glyph = "join") { st.deletePair(p.id) }; ui.close() })
     }
 }
+
+/** Held folder on the home screen: Open, Rename, Remove. */
+@Composable
+fun FolderMenu(st: HomeState, ui: Ui) {
+    val folder = st.home.firstOrNull { it.id == ui.folderId } ?: return
+    val name = folder.name.ifBlank { "Folder" }
+    Column(Modifier.menuPanel(st, ui).padding(vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Lbl(name, Modifier.weight(1f), size = 16.5.sp, weight = FontWeight.SemiBold)
+            Spacer(Modifier.width(12.dp))
+            Lbl(if (folder.apps.size == 1) "1 app" else "${folder.apps.size} apps", size = 14.sp, color = LocalPal.current.sub)
+        }
+        MenuLine(MenuAction("open_in_full", "Open") { ui.openFolder(folder.id, ui.folderIcon) })
+        MenuLine(MenuAction("edit", "Rename") { ui.nameFolder() })
+        MenuLine(MenuAction("hide_source", "Remove") { ui.change(st, name, "removed", glyph = "folder") { st.removeItem(folder.id) }; ui.close() })
+    }
+}

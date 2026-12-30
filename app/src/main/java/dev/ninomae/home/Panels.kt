@@ -45,7 +45,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -252,5 +254,20 @@ private fun FolderPicker(st: HomeState, ui: Ui, folder: HomeItem) {
             }
             if (apps.isEmpty()) item { Lbl("No app matches “${q.trim()}”", Modifier.padding(horizontal = 22.dp, vertical = 12.dp), size = 15.sp, color = pal.sub, maxLines = 2) }
         }
+    }
+}
+
+/** Name a folder without opening it. */
+@Composable
+fun FolderNamePanel(st: HomeState, ui: Ui, modifier: Modifier) {
+    val folder = st.home.firstOrNull { it.id == ui.folderId } ?: return
+    var name by remember(ui.openCount) { mutableStateOf(TextFieldValue(folder.name, TextRange(0, folder.name.length))) }
+    Column(modifier.float(st).holdTaps().padding(vertical = 10.dp)) {
+        PanelTitle("Folder name")
+        NameField(
+            st, name, "Folder", 24, "check", true, Modifier.padding(top = 2.dp, bottom = 2.dp), focus = true,
+            lead = { Glyph("folder", size = 23.dp, color = LocalPal.current.acc) },
+            onDone = { st.renameFolder(folder.id, name.text.trim()); ui.close() },
+        ) { name = it }
     }
 }

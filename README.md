@@ -109,7 +109,7 @@ Search them by name, swipe through them as cards and pick a size. On the home sc
 | Pull the clock down | Your week, then the whole month |
 | Swipe right from the first page | The widgets page |
 | Slide up along the edge | The edge sidebar |
-| Hold an app | Its shortcuts and actions |
+| Hold an app or a folder | Its menu, or drag it somewhere else |
 | Hold an empty spot | Editing: move, resize, add apps, widgets and folders |
 | Drop an app on another | A folder |
 | Double-tap an empty spot | Lock the screen, if you turn it on |

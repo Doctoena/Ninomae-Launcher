@@ -80,7 +80,10 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
-enum class Layer { None, Apps, Menu, PairMenu, PairMaker, Settings, Widgets, Folder, Rename, Tags, TagEdit, Edge, Day, Beside }
+enum class Layer { None, Apps, Menu, PairMenu, FolderMenu, PairMaker, Settings, Widgets, Folder, Rename, FolderName, Tags, TagEdit, Edge, Day, Beside }
+
+/** Panels that float at the foot of the screen, over the dock. */
+private val FLOATING = setOf(Layer.PairMaker, Layer.Tags, Layer.TagEdit, Layer.Rename, Layer.FolderName)
 
 /** What all pages share (the dock, the page dots) steps out between two pages in edit mode, where each page is a card of its own. */
 val Ui.sharedAlpha: Float get() = 1f - (kotlin.math.abs(pos - pos.roundToInt()) * 3f).coerceAtMost(1f) * editFade
@@ -302,6 +305,20 @@ class Ui {
         layer = Layer.PairMenu
     }
 
+    /** Held folder on the home screen, which is [folderId]. */
+    fun showFolderMenu(id: String, rect: Rect, icon: Rect?) {
+        folderId = id
+        folderIcon = icon
+        anchor = rect
+        above = rect.center.y > gridRect.center.y
+        layer = Layer.FolderMenu
+    }
+
+    fun nameFolder() {
+        openCount++
+        layer = Layer.FolderName
+    }
+
     fun newPair(leftKey: String? = null) {
         pair = null
         seedLeft = leftKey
@@ -397,12 +414,12 @@ fun Home(st: HomeState, ui: Ui) {
         }
 
         val open = ui.layer != Layer.None
-        val floating = ui.layer == Layer.Menu || ui.layer == Layer.PairMenu
+        val floating = ui.layer == Layer.Menu || ui.layer == Layer.PairMenu || ui.layer == Layer.FolderMenu
         val edge = ui.layer == Layer.Edge
         val panel = open && !floating && !edge && ui.layer != Layer.Day && ui.layer != Layer.Apps && ui.layer != Layer.Settings && ui.layer != Layer.Widgets
         val panelDim by animateFloatAsState(if (ui.inFolder) 0.22f else if (panel) 0.4f else if (floating) 0.3f else if (edge) 0.14f else 0f, label = "dim")
         val dim = maxOf(panelDim, ui.sheet * 0.45f, ui.day * 0.3f)
-        val covered by animateFloatAsState(if (ui.layer == Layer.PairMaker || ui.layer == Layer.Tags || ui.layer == Layer.TagEdit || ui.layer == Layer.Rename) 1f else 0f, spring(1f, 420f), label = "covered")
+        val covered by animateFloatAsState(if (ui.layer in FLOATING) 1f else 0f, spring(1f, 420f), label = "covered")
 
         // Android's status bar; everything starts under it.
         val barH = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(this).toDp() }.coerceAtLeast(40.dp)
@@ -539,6 +556,7 @@ fun Home(st: HomeState, ui: Ui) {
             Raised(ui.layer == Layer.Tags) { TagsPanel(st, ui, wide) }
             Raised(ui.layer == Layer.TagEdit) { TagEditPanel(st, ui, wide) }
             Raised(ui.layer == Layer.Rename) { NameIconPanel(st, ui, wide) }
+            Raised(ui.layer == Layer.FolderName) { FolderNamePanel(st, ui, wide) }
         }
         // A new tag that wasn't saved goes again, however its panel was closed.
         LaunchedEffect(ui.layer) { if (ui.layer != Layer.TagEdit && ui.tagFresh) { ui.tagFresh = false; ui.tagId?.let { st.deleteTag(it) } } }
@@ -578,6 +596,9 @@ fun Home(st: HomeState, ui: Ui) {
         }
         if (ui.layer == Layer.PairMenu) {
             Anchored(ui.anchor, ui.above, 10f) { GrowIn(ui.above) { PairMenu(st, ui) } }
+        }
+        if (ui.layer == Layer.FolderMenu) {
+            Anchored(ui.anchor, ui.above, 10f) { GrowIn(ui.above) { FolderMenu(st, ui) } }
         }
 
         // ---------- open two apps side by side ----------

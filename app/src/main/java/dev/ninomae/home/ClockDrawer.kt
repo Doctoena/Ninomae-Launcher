@@ -48,6 +48,7 @@ import kotlin.math.roundToInt
 fun CoverTop(st: HomeState, ui: Ui, barH: Dp, open: () -> Float, modifier: Modifier) {
     val pager = ui.pager
     val out = { if (st.clockDrawer) open().coerceIn(0f, 1f) else 0f }
+    val shown = clockShown(ui)
     Column(
         modifier.fillMaxWidth().graphicsLayer { alpha = barGlass(out()) }
             .edgeGlass(st, r = { lerp(0.dp, DRAWER_R, out()) })
@@ -71,7 +72,7 @@ fun CoverTop(st: HomeState, ui: Ui, barH: Dp, open: () -> Float, modifier: Modif
                 if (!ui.dayShown) ui.clockPx = p.height
                 val h = (p.height * out()).roundToInt()
                 layout(p.width, h) { p.place(0, h - p.height) }
-            }.graphicsLayer { alpha = ((out() - 0.3f) / 0.7f).coerceIn(0f, 1f) },
+            }.graphicsLayer { alpha = ((out() - 0.3f) / 0.7f).coerceIn(0f, 1f) * shown.value },
         ) {
             ClockBody(ui = ui)
             // Only there while it's open or being pulled, so the calendar isn't read for nothing.

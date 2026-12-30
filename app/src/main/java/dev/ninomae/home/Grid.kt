@@ -260,7 +260,7 @@ private fun Modifier.desktopGestures(st: HomeState, ui: Ui, page: Int): Modifier
 private fun ItemView(st: HomeState, ui: Ui, item: HomeItem, cw: Dp, ch: Dp, badged: Set<String>) {
     val ctx = LocalContext.current
     val beingDragged = ui.drag?.src?.item?.id == item.id
-    val held = ui.layer == Layer.Menu && ui.menuHomeId == item.id
+    val held = (ui.layer == Layer.Menu && ui.menuHomeId == item.id) || (ui.layer == Layer.FolderMenu && ui.folderId == item.id)
     val lift by androidx.compose.animation.core.animateFloatAsState(if (held) 1f else 0f, androidx.compose.animation.core.spring(0.6f, 500f), label = "lift")
     var rect by remember { mutableStateOf(Rect.Zero) }
     var iconRect by remember { mutableStateOf<Rect?>(null) }
@@ -275,6 +275,10 @@ private fun ItemView(st: HomeState, ui: Ui, item: HomeItem, cw: Dp, ch: Dp, badg
             .onGloballyPositioned { rect = it.boundsInRoot() },
     ) {
         val hold: (Offset) -> Unit = { pos -> ui.hold = Hold(DragSrc(item = item), pos) }
+        val holdFolder: (Offset) -> Unit = { pos ->
+            hold(pos)
+            if (!ui.editing) ui.showFolderMenu(item.id, rect, iconRect.takeIf { item.w < 2 })
+        }
         when (item.type) {
             "app" -> {
                 val app = st.app(item.app)
@@ -294,12 +298,12 @@ private fun ItemView(st: HomeState, ui: Ui, item: HomeItem, cw: Dp, ch: Dp, badg
                     ),
                 ) { AppIcon(app, 56.dp) }
             }
-            "folder" -> if (item.w >= 2 && item.h >= 2) BigFolder(st, ui, item, badged, hold)
-            else if (item.w >= 2) FolderPill(st, ui, item, badged, hold)
+            "folder" -> if (item.w >= 2 && item.h >= 2) BigFolder(st, ui, item, badged, holdFolder)
+            else if (item.w >= 2) FolderPill(st, ui, item, badged, holdFolder)
             else HomeIcon(
                 st, item.name.ifBlank { "Folder" },
                 st.dots && item.apps.any { st.app(it)?.pkg in badged },
-                Modifier.holdable(onTap = { if (!ui.editing) ui.openFolder(item.id, iconRect) }, onHold = hold),
+                Modifier.holdable(onTap = { if (!ui.editing) ui.openFolder(item.id, iconRect) }, onHold = holdFolder),
             ) {
                 // While it's open, the folder layer draws it lifted over the dim, in this same spot.
                 Box(
@@ -581,7 +585,7 @@ private fun WidgetStack(st: HomeState, ui: Ui, item: HomeItem, wDp: Float, hDp: 
 
 /**
  * A folder stretched to 2 × 1: a bar like the dock with its name, a fine line, then its apps. When they don't all fit, the last spot says how many more.
- * Tap to open it, hold to move it.
+ * Tap to open it, hold for its menu or to move it.
  */
 @Composable
 private fun FolderPill(st: HomeState, ui: Ui, item: HomeItem, badged: Set<String>, hold: (Offset) -> Unit) {

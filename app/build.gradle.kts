@@ -11,8 +11,8 @@ android {
         applicationId = "dev.ninomae.home"
         minSdk = 31 // wallpaper colours (Material You)
         targetSdk = 36
-        versionCode = 8
-        versionName = "2.0.1"
+        versionCode = 9
+        versionName = "2.0.2"
     }
 
     // The release key lives outside the repo: its path and passwords come from ~/.gradle/gradle.properties

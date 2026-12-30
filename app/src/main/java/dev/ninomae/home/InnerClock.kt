@@ -46,6 +46,7 @@ private const val HOURS = 5
 fun InnerTop(st: HomeState, ui: Ui, barH: Dp, open: () -> Float, modifier: Modifier) {
     val pager = ui.pager
     val out = { if (st.clockDrawer) open().coerceIn(0f, 1f) else 0f }
+    val shown = clockShown(ui)
     Column(
         modifier.fillMaxWidth().graphicsLayer { alpha = barGlass(out()) }
             .edgeGlass(st, r = { lerp(0.dp, DRAWER_R, out()) })
@@ -62,7 +63,7 @@ fun InnerTop(st: HomeState, ui: Ui, barH: Dp, open: () -> Float, modifier: Modif
                 val h = (p.height * out()).roundToInt()
                 layout(p.width, h) { p.place(0, h - p.height) }
             }
-                .graphicsLayer { alpha = ((out() - 0.3f) / 0.7f).coerceIn(0f, 1f) }
+                .graphicsLayer { alpha = ((out() - 0.3f) / 0.7f).coerceIn(0f, 1f) * shown.value }
                 .then(if (ui.editing) Modifier else Modifier.pullDay(ui))
                 .pointerInput(Unit) {
                     detectTapGestures(
@@ -146,12 +147,15 @@ private fun ClockRow(ui: Ui) {
     }
 }
 
-/** The next alarm, read again each minute (Android shares it with any app). */
+/**
+ * The next alarm, read again each minute (Android shares it with any app). Samsung's calendar sets its reminders as
+ * alarms too, and those aren't one you set.
+ */
 @Composable
 fun nextAlarm(): Long? {
     val ctx = LocalContext.current
     val now = rememberNow()
-    return remember(now.minute, now.hour) { ctx.getSystemService(android.app.AlarmManager::class.java)?.nextAlarmClock?.triggerTime }
+    return remember(now.minute, now.hour) { ctx.getSystemService(android.app.AlarmManager::class.java)?.nextAlarmClock?.takeUnless { it.showIntent?.creatorPackage.orEmpty().contains("calendar") }?.triggerTime }
 }
 
 /** An alarm glyph and when it rings, with the day unless it's today. */
