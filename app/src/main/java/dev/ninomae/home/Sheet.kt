@@ -150,10 +150,10 @@ fun Sheet(st: HomeState, ui: Ui, compact: Boolean, barH: Dp, modifier: Modifier)
     val density = LocalDensity.current
     var typed by remember { mutableStateOf(false) }
     val keyboardUp = WindowInsets.isImeVisible
-    // Hiding the keyboard with Back also takes the cursor out of the field.
+    // Hiding the keyboard with Back also takes the cursor out of the field. (Not out of a panel's over it: a new tag's name.)
     var wasUp by remember { mutableStateOf(false) }
     LaunchedEffect(keyboardUp) {
-        if (wasUp && !keyboardUp) focusManager.clearFocus()
+        if (wasUp && !keyboardUp && ui.layer == Layer.Apps) focusManager.clearFocus()
         wasUp = keyboardUp
     }
     BackHandler(enabled = ui.layer == Layer.Apps && view != "all" && q.isBlank()) { if (picking) picking = false else view = "all" }

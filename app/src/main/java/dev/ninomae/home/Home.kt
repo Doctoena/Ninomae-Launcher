@@ -714,10 +714,10 @@ private fun GlassNote(st: HomeState, ui: Ui, modifier: Modifier) {
     }
 }
 
-/** Places the menu above or below [anchor] (root coordinates), kept on screen. */
+/** Places the menu above or below [anchor] (root coordinates), kept on screen and off the keyboard. */
 @Composable
 fun Anchored(anchor: Rect, above: Boolean, gapDp: Float, content: @Composable () -> Unit) {
-    Layout(content, Modifier.fillMaxSize()) { measurables, c ->
+    Layout(content, Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime)) { measurables, c ->
         val p = measurables.first().measure(Constraints(maxWidth = c.maxWidth, maxHeight = c.maxHeight))
         val m = 8.dp.roundToPx()
         val gap = (gapDp * density).roundToInt()

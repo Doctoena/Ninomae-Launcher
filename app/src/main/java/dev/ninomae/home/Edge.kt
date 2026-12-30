@@ -68,7 +68,7 @@ fun Modifier.edgeTracker(st: HomeState, ui: Ui, tick: () -> Unit, open: (AppEntr
             var items = emptyList<AppEntry>()
             while (true) {
                 val ev = awaitPointerEvent(PointerEventPass.Initial)
-                val c = ev.changes.firstOrNull { it.id == id } 
+                val c = ev.changes.firstOrNull { it.id == id }
                 if (c == null) { ui.edgeSel = -1; break }
                 if (!c.pressed) {
                     if (opened) {

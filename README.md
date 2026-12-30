@@ -94,9 +94,6 @@ Search them by name, swipe through them as cards and pick a size. On the home sc
 
 ## Install
 
-> [!NOTE]
-> The latest release, 1.0.0, is from before the redesign shown here. For what's in the pictures, [build it yourself](#build-it-yourself) until the next release.
-
 **1.** Download the APK from the [latest release](https://github.com/Doctoena/Ninomae-Launcher/releases/latest) and open it on your phone. Android asks you to allow installs from wherever you opened it.
 
 **2.** Press Home and choose Ninomae Launcher, or use **Settings → Access → Home app** in the launcher.
