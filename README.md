@@ -146,7 +146,7 @@ A foldable's cover screen gets the phone layout, and the big inner screen a desk
 |---|---|
 | Home app | Being your home screen, and showing apps' own shortcuts |
 | Notifications | The player and the marks on icons |
-| Accessibility | Split screen and pairs, locking, opening the notification panel |
+| Accessibility | Locking, opening the notification panel |
 
 Contacts, calendar, files and location are only asked for when you turn on something that uses them. Weather comes from [Open-Meteo](https://open-meteo.com) with your rough location, and is off until you switch it on.
 

@@ -581,7 +581,7 @@ fun Home(st: HomeState, ui: Ui) {
         }
 
         // ---------- open two apps side by side ----------
-        if (!compact) Sides(st, ui)
+        Sides(st, ui, compact)
 
         // ---------- something to undo: above the dock, or between the page and the words in edit mode ----------
         OfferTimer(st, ui)
@@ -696,7 +696,7 @@ private fun Ghost(st: HomeState, ui: Ui) {
     val ctx = LocalContext.current
     val src = ui.drag?.src ?: return
     val item = src.item
-    val span = item?.takeIf { it.resizable }
+    val span = item?.takeIf { it.isWidget || it.w * it.h > 1 }
     // A big widget follows the finger at most a little wider than a phone row, so it doesn't cover the grid.
     val wDp = if (span != null) minOf(ui.cellWdp * span.w, 340f).dp else 60.dp
     val hDp = if (span != null) minOf(ui.cellHdp * span.h, 118f).coerceAtLeast(84f).dp else 60.dp

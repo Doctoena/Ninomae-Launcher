@@ -42,8 +42,8 @@ data class Snap(
     val edge: List<String>, val pairs: List<AppPair>, val tags: List<DrawerTag>, val same: Triple<Boolean, Boolean, Boolean>,
 )
 
-/** A bar above the dock with one thing to do, for a few seconds. [after] is how things stood: once they change it no longer holds. */
-class BarOffer(val text: String, val app: AppEntry?, val glyph: String, val word: String, val millis: Int, val after: Snap?, val go: () -> Unit) {
+/** A bar above the dock with one thing to do, for a few seconds: [text], a name perhaps, then [tail]. [after] is how things stood: once they change it no longer holds. */
+class BarOffer(val text: String, val app: AppEntry?, val glyph: String, val word: String, val millis: Int, val after: Snap?, val tail: String = "", val go: () -> Unit) {
     private val end = SystemClock.elapsedRealtime() + millis
     val left get() = (end - SystemClock.elapsedRealtime()).coerceAtLeast(0)
 }
@@ -56,8 +56,8 @@ fun Ui.change(st: HomeState, name: String, done: String, app: AppEntry? = null, 
     act()
     val after = st.snap()
     if (after == before) return
-    val text = if (done == "removed" && (0..1).all { placed(before.home, it) != placed(after.home, it) }) "$name off both screens" else "$name $done"
-    show(st, BarOffer(text, app, glyph, "Undo", 6000, after) { st.restore(before) }, before)
+    val text = if (done == "removed" && (0..1).all { placed(before.home, it) != placed(after.home, it) }) "off both screens" else done
+    show(st, BarOffer(name, app, glyph, "Undo", 6000, after, text) { st.restore(before) }, before)
 }
 
 /** Do [act], which puts [name] on this screen. Only when it went on the other one too is there something to say. */
@@ -66,7 +66,7 @@ fun Ui.adding(st: HomeState, name: String, app: AppEntry? = null, glyph: String 
     act()
     val after = st.snap()
     if ((0..1).all { placed(before.home, it) != placed(after.home, it) })
-        show(st, BarOffer("$name added to both", app, glyph, "Undo", 6000, after) { st.restore(before) }, before)
+        show(st, BarOffer(name, app, glyph, "Undo", 6000, after, "added to both") { st.restore(before) }, before)
 }
 
 /** What's on a screen, wherever it sits. */
@@ -99,7 +99,9 @@ fun OfferBar(st: HomeState, ui: Ui, offer: BarOffer, wide: Dp, modifier: Modifie
                 if (offer.app != null) Logo(offer.app, 21.dp) else Glyph(offer.glyph, size = 21.dp, color = pal.acc)
             }
             Spacer(Modifier.width(16.dp))
-            Lbl(offer.text, size = 14.5.sp, weight = FontWeight.Medium)
+            Lbl(offer.text, Modifier.weight(1f, fill = false), size = 14.5.sp, weight = FontWeight.Medium)
+            // A long name is cut short before what happened to it is.
+            if (offer.tail.isNotEmpty()) Lbl(offer.tail, Modifier.padding(start = 4.dp), size = 14.5.sp, weight = FontWeight.Medium)
         }
         Row(
             Modifier.fillMaxHeight().padding(vertical = 4.dp).clip(CircleShape).clickable { offer.go(); ui.dropOffer(st, offer) }.padding(start = 16.dp, end = 13.dp),

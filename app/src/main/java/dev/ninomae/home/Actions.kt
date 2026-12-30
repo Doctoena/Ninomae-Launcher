@@ -50,25 +50,11 @@ object Actions {
         st.noteLaunch(app.key)
     }
 
-    /**
-     * Split screen: open [first], ask the system to split, then open [second] beside it.
-     * With no second app, Samsung shows its own picker for the other half.
-     */
-    fun split(ctx: Context, st: HomeState, first: AppEntry, second: AppEntry?) {
-        val svc = SplitService.instance
-        if (svc == null) {
-            toast(ctx, "Turn on Ninomae Launcher in Accessibility to use split screen")
-            openAccessibility(ctx)
-            return
-        }
-        open(ctx, st, first)
-        main.postDelayed({ svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN) }, 650)
-        if (second != null) {
-            main.postDelayed({
-                svc.launchAdjacent(second)
-                st.noteLaunch(second.key)
-            }, 1500)
-        }
+    /** Split screen: [first] on the left, [second] on the right. */
+    fun split(ctx: Context, st: HomeState, first: AppEntry, second: AppEntry) {
+        SplitActivity.open(ctx, first.component, second.component)
+        st.noteLaunch(first.key)
+        st.noteLaunch(second.key)
     }
 
     fun openPair(ctx: Context, st: HomeState, p: AppPair) {

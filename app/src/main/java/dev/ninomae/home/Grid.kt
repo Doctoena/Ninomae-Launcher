@@ -205,7 +205,7 @@ fun HomeGrid(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
                 } }
             }
         }
-        Box(Modifier.fillMaxWidth().height(18.dp).graphicsLayer { alpha = ui.sharedAlpha }, contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(18.dp).graphicsLayer { alpha = if (ui.offer != null && !ui.editing) 0f else ui.sharedAlpha }, contentAlignment = Alignment.Center) {
             if (pages > 1) PageDots(pages, pager.currentPage)
         }
     }

@@ -75,7 +75,7 @@ fun AppMenu(st: HomeState, ui: Ui) {
         else -> null
     }
     val quick = listOf(
-        MenuAction("splitscreen_left", "Split") { ui.close(); Actions.split(ctx, st, app, null) },
+        MenuAction("splitscreen_left", "Split") { ui.splitWith(app) },
         MenuAction("pip", "Pop-up") { ui.close(); Actions.window(ctx, st, app) },
         off ?: pin,
         MenuAction("more_horiz", "More") { more = true },

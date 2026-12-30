@@ -79,7 +79,7 @@ fun NameIconPanel(st: HomeState, ui: Ui, modifier: Modifier) {
 
         if (!(typing && finding)) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                Source("Its own", look == null, { look = null }) { PieceIcon(plain, 38.dp) }
+                Source("Its own", look == null, { look = null }) { PieceIcon(plain, 32.dp) }
                 // Without themed icons its own is in colour already.
                 if (style >= 1 && plain.mono != null) Source("In colour", look == Looks.COLOUR, { look = Looks.COLOUR }) { AppIcon(plain.copy(mono = null), 38.dp) }
                 Source("Letter", look == Looks.LETTER, { look = Looks.LETTER }) { Logo(letter, 27.dp) }

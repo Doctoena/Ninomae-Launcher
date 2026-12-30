@@ -563,7 +563,7 @@ private fun Best(st: HomeState, ui: Ui, app: AppEntry, match: String, onOpen: ()
             AppName(app.label, match, 19.sp, Modifier.weight(1f))
         }
         val acts = shortcuts.map { s -> (s.shortLabel ?: s.longLabel ?: "").toString() to { ui.close(); Shortcuts.start(ctx, s) } } +
-            ("Split" to { ui.close(); Actions.split(ctx, st, app, null) })
+            ("Split" to { ui.splitWith(app) })
         // Set in so the first word lines up with the name.
         Row(Modifier.padding(start = 32.dp)) {
             acts.forEachIndexed { i, (name, go) -> Box(if (i < acts.lastIndex) Modifier.weight(1f, fill = false) else Modifier) { Word(name, go) } }

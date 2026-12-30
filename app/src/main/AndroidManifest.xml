@@ -46,6 +46,16 @@
             </intent-filter>
         </activity>
 
+        <!-- Opens two apps side by side (see the class). -->
+        <activity
+            android:name=".SplitActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Split" />
+
         <!-- Other apps adding a shortcut (a website, a contact) to the home screen. -->
         <activity
             android:name=".PinRequestActivity"

@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">Ninomae Launcher</string>
-    <string name="a11y_label">Ninomae Launcher: split screen, lock and notifications</string>
-    <string name="a11y_desc">Lets your home screen open app pairs in split screen, lock the phone and open the notification panel. It does not read anything on your screen.</string>
+    <string name="a11y_label">Ninomae Launcher: lock and notifications</string>
+    <string name="a11y_desc">Lets your home screen lock the phone and open the notification panel. It does not read anything on your screen.</string>
 </resources>

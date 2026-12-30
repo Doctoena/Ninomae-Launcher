@@ -22,8 +22,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
- * Accessibility service: the only way a home app can put apps into split screen,
- * plus lock and the notification panel. It reads nothing on screen.
+ * Accessibility service: the only way a home app can lock the phone and open the notification panel.
+ * It reads nothing on screen. Its name stays as it was, or everyone would have to switch it on again.
  */
 class SplitService : AccessibilityService() {
     companion object {
@@ -47,15 +47,6 @@ class SplitService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
-
-    /** Started from the service, which is allowed to start activities while another app is on top. */
-    fun launchAdjacent(app: AppEntry) {
-        val i = Intent(Intent.ACTION_MAIN)
-            .addCategory(Intent.CATEGORY_LAUNCHER)
-            .setComponent(app.component)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
-        runCatching { startActivity(i) }
-    }
 }
 
 data class MediaNow(

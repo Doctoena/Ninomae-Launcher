@@ -297,7 +297,7 @@ private fun Page(st: HomeState, ui: Ui, p: String, back: () -> Unit) {
                 "access" -> {
                     Access("home", "Home app", "Needed for app shortcuts", st.isDefaultHome) { Actions.homeSettings(ctx) }
                     Access("notifications", "Notification access", "Notification dots and the player", st.notifAccess) { Actions.openListenerSettings(ctx) }
-                    Access("splitscreen_left", "Accessibility", "Split screen, pairs, lock, notification panel", st.a11yOn) { Actions.openAccessibility(ctx) }
+                    Access("accessibility_new", "Accessibility", "Double-tap to lock, notification panel", st.a11yOn) { Actions.openAccessibility(ctx) }
                 }
                 "backup" -> {
                     Act("save", "Save a backup", "Your layout, dock, pairs, folders and settings, as a file", "Save") { ui.backup() }
@@ -401,7 +401,7 @@ private fun HomePage(st: HomeState, ui: Ui) {
         change()
         val after = st.snap()
         if (placed(before.home, 0) != placed(after.home, 0) || placed(before.home, 1) != placed(after.home, 1))
-            ui.show(st, BarOffer("Both screens have the same now", null, "sync", "Undo", 6000, after) { st.restore(before) })
+            ui.show(st, BarOffer("Both screens match now", null, "sync", "Undo", 6000, after) { st.restore(before) })
     }
     Switch("sync", "Same apps on both", st.sameApps, "Each screen lays them out its own way") { same { st.updateSame(apps = !st.sameApps) } }
     AnimatedVisibility(st.sameApps) {
@@ -591,8 +591,8 @@ private fun GridPreview(st: HomeState) = Preview(st) {
         listOf(1, 0).forEach { screen ->
             val cols = gridCols(screen)
             val rows = gridRows(screen)
-            val taken = remember(st.home, cols, rows) {
-                st.home.filter { it.screen == screen && it.page == 0 }.flatMap { i -> (0 until i.h).flatMap { y -> (0 until i.w).map { x -> (i.y + y) * cols + i.x + x } } }.toSet()
+            val taken = remember(st.home, cols, rows, st.clockDrawer) {
+                st.home.filter { it.screen == screen && it.page == 0 && !st.underDrawer(it) }.flatMap { i -> (0 until i.h).flatMap { y -> (0 until i.w).map { x -> (i.y + y) * cols + i.x + x } } }.toSet()
             }
             Column(Modifier.frosted(st, RoundedCornerShape(18.dp), wash = 0.6f, edge = 0.12f).padding(9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 repeat(rows) { r ->
