@@ -1,5 +1,6 @@
 package dev.ninomae.home
 
+import androidx.compose.runtime.mutableIntStateOf
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -18,14 +19,12 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /** At a glance: the next thing in your calendar and the weather, for the clock and greeting widgets. */
 object Glance {
-    data class Event(val title: String, val whenText: String, val begin: Long, val place: String)
+    data class Event(val title: String, val begin: Long, val place: String)
     data class Weather(val temp: String, val text: String, val glyph: String, val low: String? = null, val hours: List<Hour> = emptyList())
     /** One hour of the forecast; [at] is empty for the hour we're in. */
     data class Hour(val at: String, val glyph: String, val temp: String)
@@ -41,7 +40,7 @@ object Glance {
     fun has(ctx: Context, p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
     /** Bumped on every refresh (the launcher coming back, say), so widgets that read the calendar reload. */
-    var stamp by mutableStateOf(0)
+    var stamp by mutableIntStateOf(0)
         private set
 
     /** Called when home comes back and every so often while it's showing. */
@@ -91,24 +90,10 @@ object Glance {
                 if (best == null || begin < best.second) best = Triple(title, begin, c.getString(4).orEmpty())
             }
             best?.let { (title, begin, place) ->
-                val mins = ((begin - now) / 60_000).toInt()
-                val time = DateFormat.getTimeFormat(ctx).format(Date(begin))
-                val whenText = when {
-                    mins <= 0 -> "now"
-                    mins < 60 -> "in $mins min"
-                    isTomorrow(begin) -> "tomorrow $time"
-                    else -> time
-                }
-                Event(title, whenText, begin, place.lineSequence().first().substringBefore(',').trim())
+                Event(title, begin, place.lineSequence().first().substringBefore(',').trim())
             }
         }
     }.getOrNull()
-
-    private fun isTomorrow(t: Long): Boolean {
-        val a = Calendar.getInstance()
-        val b = Calendar.getInstance().apply { timeInMillis = t }
-        return b.get(Calendar.DAY_OF_YEAR) != a.get(Calendar.DAY_OF_YEAR)
-    }
 
     // ---------- weather (Open-Meteo, rough location only) ----------
 

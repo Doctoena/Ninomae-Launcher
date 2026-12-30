@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -39,8 +38,7 @@ const val DOCK_FULL = "The dock is full. Unpin an app to make room"
 fun Dock(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
     val pal = LocalPal.current
     val density = LocalDensity.current
-    val notes by NotifService.notes.collectAsState()
-    val badged = remember(notes) { notes.map { it.pkg }.toSet() }
+    val badged by NotifService.badged.collectAsState()
     val pinned = st.pinned.mapNotNull { st.app(it) }.take(dockRoom(if (compact) 1 else 0))
     val recents = if (st.dockRecentsOn) st.dockRecents(if (compact) 0 else 3) else emptyList()
     val dropping = ui.drag != null && ui.dockRect.contains(ui.dragPos)
@@ -63,7 +61,7 @@ fun Dock(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
         BarLine()
         Box(
             Modifier.width(cell).fillMaxHeight().pressScale().semantics { contentDescription = "All apps and search" }
-                .clickable(interactionSource = null, indication = null) { ui.toggle(Layer.Apps) },
+                .clickable(interactionSource = null, indication = null) { if (!ui.editing) ui.toggle(Layer.Apps) },
             contentAlignment = Alignment.Center,
         ) { AppsSearchIcon(33.dp, pal.acc) }
     }
@@ -77,10 +75,10 @@ private fun DockApp(st: HomeState, ui: Ui, app: AppEntry, width: Dp, fromDock: B
     Box(
         Modifier.width(width).fillMaxHeight().pressScale().then(if (held) Modifier.padding(vertical = 5.dp).flat(CircleShape, Tone.Lit) else Modifier).alpha(if (dragged) 0.25f else 1f)
             .holdable(
-                onTap = { Actions.open(ctx, st, app) },
+                onTap = { if (!ui.editing) Actions.open(ctx, st, app) },
                 onHold = { pos ->
                     ui.hold = Hold(DragSrc(appKey = app.key, fromDock = fromDock), pos)
-                    ui.showMenu(app, ui.pinRect, above = true, fromDock = true)
+                    if (!ui.editing) ui.showMenu(app, ui.pinRect, above = true, fromDock = true)
                 },
             ),
         contentAlignment = Alignment.Center,

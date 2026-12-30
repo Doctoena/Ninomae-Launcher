@@ -1,5 +1,6 @@
 package dev.ninomae.home
 
+import android.annotation.SuppressLint
 import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Bitmap
@@ -20,6 +21,8 @@ import java.io.File
 object Glass {
     private fun file(ctx: Context) = File(ctx.filesDir, "glass.png")
     private fun previewFile(ctx: Context) = File(ctx.filesDir, "wall.png")
+    /** The wallpaper as each screen shows it (0 inner, 1 cover), for edit mode. Only wallpapers picked since it was added have it. */
+    private fun wallFile(ctx: Context, screen: Int) = File(ctx.filesDir, "wall_$screen.jpg")
     /** The wallpaper small and sharp, so the glass can be frosted again at any strength. */
     private fun baseFile(ctx: Context) = File(ctx.filesDir, "glass_base.png")
     /** A light frost needs the sharp copy, which only wallpapers picked since it was added have. */
@@ -35,6 +38,23 @@ object Glass {
     fun loadPreview(ctx: Context): ImageBitmap? =
         previewFile(ctx).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }
 
+    suspend fun loadWall(ctx: Context, screen: Int): ImageBitmap? = withContext(Dispatchers.IO) {
+        wallFile(ctx, screen).takeIf { it.exists() }?.let {
+            BitmapFactory.decodeFile(it.path, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.HARDWARE })?.asImageBitmap()
+        }
+    }
+
+    /** Keeps a sharp copy of what each screen shows of [src]. */
+    private fun keepWalls(ctx: Context, src: Bitmap) {
+        val b = ctx.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
+        val (inner, cover) = foldScreens() ?: intArrayOf(b.width(), b.height()).let { it to it }
+        listOf(inner, cover).forEachIndexed { i, (w, h) ->
+            val cut = middle(src, w, h)
+            val fit = if (cut.width > w) Bitmap.createScaledBitmap(cut, w, h, true) else cut
+            wallFile(ctx, i).outputStream().use { fit.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        }
+    }
+
     class Set(val frosted: ImageBitmap, val preview: ImageBitmap, val seed: Int, val id: Int)
 
     /** Android's id for the home screen wallpaper; it changes whenever any app sets a new one (-1 if unknown). */
@@ -46,6 +66,8 @@ object Glass {
         file(ctx).delete()
         previewFile(ctx).delete()
         baseFile(ctx).delete()
+        wallFile(ctx, 0).delete()
+        wallFile(ctx, 1).delete()
         mediumFile(ctx).delete()
     }
 
@@ -81,6 +103,7 @@ object Glass {
      * Hands Android the middle of the picture, already cut to the screen: given the whole of a wide one, Samsung
      * shows its left side. The glass takes the middle too, so the two always line up. Returns the wallpaper's id.
      */
+    @SuppressLint("WrongConstant")
     private fun put(ctx: Context, src: Bitmap): Int {
         val wm = WallpaperManager.getInstance(ctx)
         foldScreens()?.let { (inner, cover) ->
@@ -115,6 +138,7 @@ object Glass {
                 }
             }
             val id = put(ctx, src)
+            keepWalls(ctx, src)
             val small = Bitmap.createScaledBitmap(src, 200, (src.height * 200f / src.width).toInt().coerceAtLeast(1), true)
             baseFile(ctx).outputStream().use { small.compress(Bitmap.CompressFormat.PNG, 100, it) }
             mediumFile(ctx).delete()

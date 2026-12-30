@@ -18,15 +18,14 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -37,47 +36,40 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 /*
- * The desktop shell's language: dark glass drawers that grow out of the screen's edges, holding flat
- * pieces joined with small gaps. A piece is plain, lit (the one that matters now) or solid (the one that's on).
+ * The launcher's look: dark glass floating on the wallpaper, with bare logos and plain lines on it and bars shaped
+ * like the dock. What's marked on it is plain, lit (the one that matters now) or solid (the one that's on).
  */
 
 val GAP = 3.dp
 val OUTER = 20.dp
 val INNER = 6.dp
-/** How round a drawer's free corners are, and the curve where it meets its edge. */
+/** How round a drawer's free corners are. */
 val DRAWER_R = 28.dp
-val FLARE = 22.dp
 
 enum class Tone { Plain, Lit, Solid }
 
-/** Corners of a piece in a row: round at the row's ends, small where it meets a neighbour. */
-fun rowEnds(first: Boolean, last: Boolean, big: Dp = OUTER): RoundedCornerShape {
-    val l = if (first) big else INNER
-    val r = if (last) big else INNER
-    return corners(l, r, r, l)
-}
-
-/** The same for a piece in a stack. */
+/** Corners of a piece in a stack: round at its ends, small where it meets a neighbour. */
 fun stackEnds(first: Boolean, last: Boolean, big: Dp = OUTER): RoundedCornerShape {
     val t = if (first) big else INNER
     val b = if (last) big else INNER
     return corners(t, t, b, b)
-}
-
-/**
- * Corners of piece [i] of [count] in a joined grid, [cols] across: round only at the block's own corners.
- * [filled] when a short last row stretches to the full width.
- */
-fun gridEnds(i: Int, count: Int, cols: Int, first: Boolean = true, filled: Boolean = false): RoundedCornerShape {
-    val top = first && i < cols
-    val foot = if (filled) i / cols == (count - 1) / cols else i + cols >= count
-    val left = i % cols == 0
-    val right = i % cols == cols - 1 || i == count - 1
-    fun c(on: Boolean) = if (on) OUTER else INNER
-    return corners(c(top && left), c(top && right), c(foot && right), c(foot && left))
 }
 
 /** What takes something away. */
@@ -86,6 +78,66 @@ val DangerRed = Color(0xFFE8A39B)
 /** A panel floating on the home screen (a menu, a folder, a widget): the drawers' dark glass, round all over. */
 @Composable
 fun Modifier.panel(st: HomeState, shape: Shape = RoundedCornerShape(DRAWER_R)): Modifier = frosted(st, shape, wash = 0.78f, edge = 0.09f)
+
+/** A large panel floating where the app drawer does: a tag, a name, a pair. A shade darker, since there's much to read on it. */
+@Composable
+fun Modifier.float(st: HomeState): Modifier = frosted(st, RoundedCornerShape(38.dp), wash = 0.86f, edge = 0.09f)
+
+/** Such a panel's first line: an app's logo if it's about one, its title, and what's at the end. */
+@Composable
+fun PanelTitle(title: String, app: AppEntry? = null, end: @Composable RowScope.() -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (app != null) { Logo(app, 27.dp); Spacer(Modifier.width(17.dp)) }
+        Lbl(title, Modifier.weight(1f), size = 18.sp, weight = FontWeight.SemiBold)
+        end()
+    }
+}
+
+/** A word to tap at the end of a panel's title. */
+@Composable
+fun PanelWord(text: String, color: Color = LocalPal.current.acc, onClick: () -> Unit) {
+    Box(Modifier.height(44.dp).clip(CircleShape).clickable(onClick = onClick).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+        Lbl(text, size = 15.sp, color = color, weight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun PanelLine() = Box(Modifier.padding(horizontal = 24.dp).fillMaxWidth().height(1.dp).background(LocalPal.current.fg.copy(alpha = 0.12f)))
+
+/**
+ * A name to type, in a bar like the dock, with a solid button at the end that's faint until [ready]. Done on the keyboard presses it.
+ * [focus] opens the keyboard on it straight away.
+ */
+@Composable
+fun NameField(
+    st: HomeState, value: TextFieldValue, hint: String, max: Int, glyph: String, ready: Boolean, modifier: Modifier = Modifier, focus: Boolean = false,
+    lead: @Composable () -> Unit, onDone: () -> Unit, onChange: (TextFieldValue) -> Unit,
+) {
+    val pal = LocalPal.current
+    val asker = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    if (focus) LaunchedEffect(Unit) { runCatching { asker.requestFocus() }; keyboard?.show() }
+    Row(
+        modifier.padding(horizontal = 12.dp).fillMaxWidth().height(56.dp).frosted(st, CircleShape, wash = 0.78f, edge = 0.09f).padding(start = 18.dp, end = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(27.dp), contentAlignment = Alignment.Center) { lead() }
+        Spacer(Modifier.width(15.dp))
+        BasicTextField(
+            value, { onChange(if (it.text.length > max) it.copy(text = it.text.take(max)) else it) },
+            Modifier.weight(1f).focusRequester(asker), singleLine = true,
+            textStyle = TextStyle(color = pal.fg, fontSize = 16.5.sp, fontFamily = Sans, fontWeight = FontWeight.Medium),
+            cursorBrush = SolidColor(pal.acc),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (ready) onDone() }),
+            decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (value.text.isEmpty()) Lbl(hint, size = 16.sp, color = pal.sub); inner() } },
+        )
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.size(46.dp).pressScale().clip(CircleShape).background(if (ready) pal.acc else pal.fg.copy(alpha = 0.09f)).clickable(enabled = ready, onClick = onDone), contentAlignment = Alignment.Center) {
+            Glyph(glyph, size = 23.dp, color = if (ready) pal.ink else pal.sub)
+        }
+    }
+}
 
 /** Keeps taps on a panel's bare parts from reaching the dim behind it, which would close it. */
 fun Modifier.holdTaps(): Modifier = pointerInput(Unit) { detectTapGestures { } }
@@ -104,24 +156,6 @@ fun Modifier.flat(shape: Shape, tone: Tone = Tone.Plain): Modifier {
         Tone.Solid -> Color.Transparent
     }
     return clip(shape).background(fill).then(if (tone == Tone.Solid) Modifier else Modifier.border(1.dp, rim, shape))
-}
-
-/** A piece holding one icon. */
-@Composable
-fun IconPiece(glyph: String, shape: Shape, modifier: Modifier, tone: Tone = Tone.Plain, size: Dp = 20.dp, color: Color? = null, fill: Boolean = tone == Tone.Solid, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    Box(modifier.flat(shape, tone).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Glyph(glyph, size = size, color = color ?: if (tone == Tone.Solid) pal.ink else pal.fg, fill = fill)
-    }
-}
-
-/** A round icon: solid when what it stands for is on. */
-@Composable
-fun Disc(glyph: String, on: Boolean, size: Dp = 36.dp) {
-    val pal = LocalPal.current
-    Box(Modifier.size(size).clip(CircleShape).background(if (on) pal.acc else pal.fg.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
-        Glyph(glyph, size = size * 0.54f, color = if (on) pal.ink else pal.fg, fill = true)
-    }
 }
 
 /** The floating bar at the bottom: the dock, and edit mode's tools in its place. */
@@ -210,59 +244,14 @@ private object LogoInk {
     }.getOrNull()
 }
 
-/**
- * The outline of a drawer hanging from the top edge: square where it meets the edge, curving out into it
- * by [fs] on the left and [fe] on the right, round by [r] at its free corners.
- */
-private fun drawerPath(w: Float, h: Float, r0: Float, fs: Float, fe: Float): Path = Path().apply {
-    val r = r0.coerceIn(0f, h / 2)
-    val left = fs
-    val right = w - fe
-    moveTo(w, 0f)
-    if (fe > 0f) arcTo(Rect(right, 0f, right + 2 * fe, 2 * fe), 270f, -90f, false)
-    lineTo(right, h - r)
-    if (r > 0f) arcTo(Rect(right - 2 * r, h - 2 * r, right, h), 0f, 90f, false)
-    lineTo(left + r, h)
-    if (r > 0f) arcTo(Rect(left, h - 2 * r, left + 2 * r, h), 90f, 90f, false)
-    lineTo(left, fs)
-    if (fs > 0f) arcTo(Rect(left - 2 * fs, 0f, left, 2 * fs), 0f, -90f, false)
-}
-
-/** A drawer from the bottom is the same outline, upside down. */
-private fun edgePath(size: Size, fromTop: Boolean, r: Float, fs: Float, fe: Float): Path = drawerPath(size.width, size.height, r, fs, fe).apply {
-    if (!fromTop) transform(Matrix().apply { translate(0f, size.height); scale(1f, -1f) })
-}
-
-/** Dark glass growing out of the screen's left or right edge. The curves into the edge ([FLARE]) are part of the height. */
+/** Dark glass hanging from the screen's top edge. [r] is read while drawing, so its lower corners can follow a drawer opening. */
 @Composable
-fun Modifier.sideGlass(st: HomeState, right: Boolean, wash: Float = 0.80f): Modifier {
+fun Modifier.edgeGlass(st: HomeState, wash: Float = 0.80f, rim: Boolean = true, r: () -> Dp = { DRAWER_R }): Modifier {
     val line = LocalPal.current.fg.copy(alpha = 0.09f)
     return this
         .drawWithContent {
-            // The top drawer's outline, turned on its side.
-            val path = drawerPath(size.height, size.width, DRAWER_R.toPx(), FLARE.toPx(), FLARE.toPx())
-            path.asAndroidPath().transform(android.graphics.Matrix().apply {
-                setValues(if (right) floatArrayOf(0f, -1f, size.width, 1f, 0f, 0f, 0f, 0f, 1f) else floatArrayOf(0f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f))
-            })
-            clipPath(path) { this@drawWithContent.drawContent() }
-            drawPath(path, line, style = Stroke(1.dp.toPx()))
-        }
-        .frost(st, wash)
-}
-
-/**
- * Dark glass growing out of the screen's top edge (or its bottom one). [r] is read while drawing, so the
- * corners can follow a drawer opening. The curves into the edge ([flareStart], [flareEnd]) are part of the width.
- */
-@Composable
-fun Modifier.edgeGlass(
-    st: HomeState, fromTop: Boolean, flareStart: Dp = 0.dp, flareEnd: Dp = 0.dp, wash: Float = 0.80f, rim: Boolean = true,
-    r: () -> Dp = { DRAWER_R },
-): Modifier {
-    val line = LocalPal.current.fg.copy(alpha = 0.09f)
-    return this
-        .drawWithContent {
-            val path = edgePath(size, fromTop, r().toPx(), flareStart.toPx(), flareEnd.toPx())
+            val c = CornerRadius(r().toPx().coerceIn(0f, size.height / 2))
+            val path = Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), bottomLeft = c, bottomRight = c)) }
             clipPath(path) { this@drawWithContent.drawContent() }
             if (rim) drawPath(path, line, style = Stroke(1.dp.toPx()))
         }

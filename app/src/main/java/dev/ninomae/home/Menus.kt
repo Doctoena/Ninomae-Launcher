@@ -165,8 +165,8 @@ fun PairMenu(st: HomeState, ui: Ui) {
     val ctx = LocalContext.current
     Column(Modifier.menuPanel(st, ui).padding(vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            PairIcon(st.app(p.left), st.app(p.right), 27.dp)
-            Spacer(Modifier.width(15.dp))
+            listOf(p.left, p.right).forEach { k -> st.app(k)?.let { Logo(it, 24.dp); Spacer(Modifier.width(9.dp)) } }
+            Spacer(Modifier.width(6.dp))
             Lbl(p.name, Modifier.weight(1f), size = 16.5.sp, weight = FontWeight.SemiBold)
         }
         MenuLine(MenuAction("splitscreen_left", "Open") { ui.close(); Actions.openPair(ctx, st, p) })

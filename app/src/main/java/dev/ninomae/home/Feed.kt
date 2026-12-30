@@ -71,9 +71,9 @@ import kotlinx.coroutines.launch
 
 /** A piece reuses HomeItem: y is the order, w is 1 (half width) or 2 (full), h the height in rows of [FEED_ROW] dp for the ones that have one. */
 private const val FEED_ROW = 92
-private val PIECE_R = 34.dp
+val PIECE_R = 34.dp
 private val HALF_H = 124.dp
-private val BAR_H = 64.dp
+val BAR_H = 64.dp
 private val BETWEEN = 8.dp
 /** The buttons on a piece while editing: its handle, then its cross at the end. */
 private val TOOL = 44.dp
@@ -173,7 +173,7 @@ fun FeedPage(st: HomeState, ui: Ui) {
     // The piece whose choices are open.
     var tapped by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(editing, adding) { if (!editing || adding) tapped = null }
-    LaunchedEffect(ui.page) { if (ui.page >= 0) ui.feedDone() }
+    LaunchedEffect(ui.page) { if (ui.page >= 0) ui.feedDone() else if (ui.feedNext) { ui.feedNext = false; ui.feedEditing = true } }
     // Something was added: back to the page to see it.
     LaunchedEffect(st.feed.size) { ui.feedAdding = false }
     LaunchedEffect(st.locked) { if (st.locked) ui.feedDone() }
@@ -485,7 +485,7 @@ private fun PieceBody(st: HomeState, ui: Ui, item: HomeItem, onSetUp: () -> Unit
     val tall = (FEED_ROW * item.h).dp
     when {
         item.type == "widget" -> BoxWithConstraints(Modifier.fillMaxWidth().height(tall).panel(st, shape)) { AndroidWidget(item.widgetId, maxWidth.value, maxHeight.value, Modifier.clip(shape), fill = true) }
-        item.kind == "next" -> NextPieces(st, ui, half, Modifier.fillMaxWidth().then(if (half) Modifier.height(HALF_H) else Modifier).panel(st, shape))
+        item.kind == "next" -> NextPieces(ui, half, Modifier.fillMaxWidth().then(if (half) Modifier.height(HALF_H) else Modifier).panel(st, shape))
         item.kind == "calendar" -> CalendarPiece(month = item.name == "month", Modifier.fillMaxWidth().panel(st, shape))
         item.kind == "date" -> DatePiece(Modifier.fillMaxWidth().height(if (half) HALF_H else 88.dp).panel(st, shape))
         item.kind == "weather" -> WeatherPiece(ui, half, Modifier.fillMaxWidth().then(if (half) Modifier.height(HALF_H) else Modifier).panel(st, shape))
@@ -556,7 +556,7 @@ private fun WeatherPiece(ui: Ui, half: Boolean, modifier: Modifier) {
 
 /** What's playing, or that nothing is: the bar stays either way. Play picks up where the last app left off. */
 @Composable
-private fun PlayerBar(st: HomeState, modifier: Modifier) {
+fun PlayerBar(st: HomeState, modifier: Modifier) {
     val pal = LocalPal.current
     val ctx = LocalContext.current
     val m by Media.now.collectAsState()

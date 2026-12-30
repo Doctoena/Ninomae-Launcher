@@ -14,19 +14,16 @@ import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Build
-import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.view.accessibility.AccessibilityEvent
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Accessibility service: the only way a home app can put apps into split screen,
- * plus lock, screenshot, power menu and Samsung's quick panel. It reads nothing on screen.
+ * plus lock and the notification panel. It reads nothing on screen.
  */
 class SplitService : AccessibilityService() {
     companion object {
@@ -61,67 +58,21 @@ class SplitService : AccessibilityService() {
     }
 }
 
-data class Note(
-    val key: String,
-    val pkg: String,
-    val app: String,
-    val title: String,
-    val text: String,
-    val time: Long,
-    val autoCancel: Boolean,
-    val icon: ImageBitmap?,
-    val intent: PendingIntent?,
-    val actions: List<Pair<String, PendingIntent>>,
-    val reply: Reply? = null,
-)
-
-/** A notification you can answer from here: what its button says, and what the answer is sent with. */
-class Reply(val title: String, val intent: PendingIntent, val inputs: Array<android.app.RemoteInput>)
-
 data class MediaNow(
     val title: String,
     val artist: String,
     val app: String,
     val art: ImageBitmap?,
-    val tint: Color?,
     val playing: Boolean,
-    val position: Long,
-    val updatedAt: Long,
-    val speed: Float,
-    val duration: Long,
     val controller: MediaController,
-) {
-    fun positionNow(): Long =
-        if (!playing) position else (position + (SystemClock.elapsedRealtime() - updatedAt) * speed).toLong()
-            .coerceAtMost(if (duration > 0) duration else Long.MAX_VALUE)
-}
+)
 
 class NotifService : NotificationListenerService() {
     companion object {
         @Volatile var instance: NotifService? = null
             private set
-        val notes = MutableStateFlow<List<Note>>(emptyList())
-
-        fun open(ctx: Context, n: Note) {
-            n.intent?.let { sendPending(ctx, it) }
-            if (n.autoCancel) instance?.cancelNotification(n.key)
-        }
-
-        fun dismiss(n: Note) {
-            instance?.cancelNotification(n.key)
-        }
-
-        fun clearAll() {
-            instance?.cancelAllNotifications()
-        }
-
-        /** Answer a message with [text]. False if the app no longer takes it. */
-        fun answer(ctx: Context, r: Reply, text: String): Boolean = runCatching {
-            val fill = Intent()
-            val results = android.os.Bundle().apply { r.inputs.filter { it.allowFreeFormInput }.forEach { putCharSequence(it.resultKey, text) } }
-            android.app.RemoteInput.addResultsToIntent(r.inputs, fill, results)
-            r.intent.send(ctx, 0, fill)
-        }.isSuccess
+        /** The apps with a notification waiting, for the marks on icons. */
+        val badged = MutableStateFlow<Set<String>>(emptySet())
 
         fun sendPending(ctx: Context, p: PendingIntent) {
             runCatching {
@@ -143,18 +94,8 @@ class NotifService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         instance = null
-        notes.value = emptyList()
+        badged.value = emptySet()
         Media.detach()
-    }
-
-    private val icons = HashMap<String, ImageBitmap?>()
-
-    /** The app's own icon, for apps that have none in the launcher (watch managers, system services). */
-    private fun iconFor(pkg: String): ImageBitmap? = icons.getOrPut(pkg) {
-        runCatching {
-            val px = (64 * resources.displayMetrics.density).toInt()
-            packageManager.getApplicationIcon(pkg).toBitmap(px, px).asImageBitmap()
-        }.getOrNull()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) = refresh()
@@ -162,38 +103,13 @@ class NotifService : NotificationListenerService() {
 
     private fun refresh() {
         val list = runCatching { activeNotifications }.getOrNull() ?: return
-        val pm = packageManager
-        notes.value = list.asSequence()
+        badged.value = list.asSequence()
             .filter { it.isClearable && !it.isOngoing }
             .filter { it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
             // Samsung's "Now Bar" items (System UI's MediaOngoingActivity when music starts, and the like) aren't
             // flagged ongoing, but carry android.ongoingActivityNoti.* extras. They're not meant to be read.
             .filter { sbn -> sbn.notification.extras.keySet().none { it.startsWith("android.ongoingActivityNoti") } }
-            .map { sbn ->
-                val n = sbn.notification
-                val ex = n.extras
-                val app = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString() }
-                    .getOrDefault(sbn.packageName)
-                Note(
-                    key = sbn.key,
-                    pkg = sbn.packageName,
-                    app = app,
-                    title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: app,
-                    text = (ex.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: ex.getCharSequence(Notification.EXTRA_TEXT))
-                        ?.toString()?.trim() ?: "",
-                    time = sbn.postTime,
-                    autoCancel = n.flags and Notification.FLAG_AUTO_CANCEL != 0,
-                    icon = iconFor(sbn.packageName),
-                    intent = n.contentIntent,
-                    actions = n.actions.orEmpty()
-                        .filter { it.remoteInputs.isNullOrEmpty() && it.actionIntent != null && !it.title.isNullOrBlank() }
-                        .map { it.title.toString() to it.actionIntent },
-                    reply = n.actions.orEmpty().firstOrNull { a -> a.actionIntent != null && a.remoteInputs.orEmpty().any { it.allowFreeFormInput } }
-                        ?.let { Reply(it.title?.toString()?.ifBlank { null } ?: "Reply", it.actionIntent, it.remoteInputs) },
-                )
-            }
-            .sortedByDescending { it.time }
-            .toList()
+            .map { it.packageName }.toSet()
     }
 }
 
@@ -277,7 +193,6 @@ object Media {
 
     private var lastArt: Bitmap? = null
     private var lastArtImage: ImageBitmap? = null
-    private var lastTint: Color? = null
 
     private fun update() {
         val c = current ?: run { now.value = null; return }
@@ -291,7 +206,6 @@ object Media {
         if (art !== lastArt) {
             lastArt = art
             lastArtImage = art?.asImageBitmap()
-            lastTint = art?.let { averageColour(it.copy(Bitmap.Config.ARGB_8888, false)) }
         }
         val pm = appCtx?.packageManager
         val app = runCatching { pm!!.getApplicationLabel(pm.getApplicationInfo(c.packageName, 0)).toString() }
@@ -302,12 +216,7 @@ object Media {
                 ?: md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: "",
             app = app,
             art = lastArtImage,
-            tint = lastTint,
             playing = st?.state == PlaybackState.STATE_PLAYING,
-            position = st?.position ?: 0,
-            updatedAt = st?.lastPositionUpdateTime ?: SystemClock.elapsedRealtime(),
-            speed = st?.playbackSpeed ?: 1f,
-            duration = md.getLong(MediaMetadata.METADATA_KEY_DURATION),
             controller = c,
         )
     }
@@ -325,5 +234,4 @@ object Media {
 
     fun next() = now.value?.controller?.transportControls?.skipToNext()
     fun prev() = now.value?.controller?.transportControls?.skipToPrevious()
-    fun seek(ms: Long) = now.value?.controller?.transportControls?.seekTo(ms)
 }

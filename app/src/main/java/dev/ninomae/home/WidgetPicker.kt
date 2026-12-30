@@ -1,5 +1,7 @@
 package dev.ninomae.home
 
+import androidx.compose.ui.platform.LocalConfiguration
+import android.annotation.SuppressLint
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.graphics.Bitmap
@@ -49,15 +51,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private val SIDE = 24.dp
-private const val OWN = "ninomae"
+const val OWN = "ninomae"
 
 /** An app with widgets. [app] is missing for the ones that aren't in the drawer. */
-private class Source(val pkg: String, val label: String, val app: AppEntry?, val widgets: List<AppWidgetProviderInfo>, val names: List<String>)
+class Source(val pkg: String, val label: String, val app: AppEntry?, val widgets: List<AppWidgetProviderInfo>, val names: List<String>)
 
 /** One widget on offer: the sizes it can go in at (what they're called, then width and height), a picture, and adding it. */
 private class Offer(val name: String, val sizes: List<Triple<String, Int, Int>>, val first: Int, val picture: @Composable () -> Unit, val add: (Int, Int) -> Unit)
 
-private fun sources(ctx: Context, st: HomeState): List<Source> {
+fun sources(ctx: Context, st: HomeState): List<Source> {
     val pm = ctx.packageManager
     return AppWidgets.providers().groupBy { it.provider.packageName }.map { (pkg, list) ->
         val app = st.byPkg[pkg]
@@ -80,10 +82,10 @@ fun WidgetPicker(st: HomeState, ui: Ui, progress: () -> Float, modifier: Modifie
     val ctx = LocalContext.current
     val focus = LocalFocusManager.current
     val forFeed = remember { ui.pickForFeed }
-    DisposableEffect(Unit) { onDispose { ui.pickForFeed = false } }
+    DisposableEffect(Unit) { onDispose { ui.pickForFeed = false; ui.pickOpen = null } }
     val all by produceState<List<Source>?>(null, st.apps) { value = withContext(Dispatchers.IO) { sources(ctx, st) } }
-    var open by remember { mutableStateOf<String?>(null) }
-    var at by remember { mutableIntStateOf(0) }
+    var open by remember { mutableStateOf(ui.pickOpen?.first) }
+    var at by remember { mutableIntStateOf(ui.pickOpen?.second ?: 0) }
     var q by remember { mutableStateOf("") }
     val list = rememberLazyListState()
     fun show(pkg: String, page: Int = 0) { focus.clearFocus(); at = page; open = pkg }
@@ -108,6 +110,7 @@ fun WidgetPicker(st: HomeState, ui: Ui, progress: () -> Float, modifier: Modifie
                 LaunchedEffect(which) { fade.animateTo(1f, tween(220)) }
                 Box(Modifier.graphicsLayer { alpha = fade.value }) {
                     if (which == null) Apps(st, all, q, { q = it }, list, forFeed, ::show) { ui.close() }
+                    else if (which != OWN && all == null) Spacer(Modifier.fillMaxWidth().height(380.dp))
                     else {
                         val source = all.orEmpty().firstOrNull { it.pkg == which }
                         Cards(source, if (source != null) offers(st, ui, source, forFeed) else ownOffers(st, ui), at) { open = null }
@@ -189,7 +192,7 @@ private fun NameLine(name: String, onClick: () -> Unit) {
 
 /** The app's logo. Apps that aren't in the drawer get theirs read here, drawn the same way. */
 @Composable
-private fun SourceMark(s: Source) {
+fun SourceMark(s: Source) {
     val pal = LocalPal.current
     if (s.app != null) return Logo(s.app, 26.dp)
     val ctx = LocalContext.current
@@ -251,6 +254,7 @@ private fun ownOffers(st: HomeState, ui: Ui): List<Offer> = remember(ui.screen) 
         val sizes = when (kind) {
             "clock" -> listOf(2 to 1, gridCols(ui.screen) to 1)
             "photos" -> listOf(4 to 2, 2 to 2, 4 to 3)
+            "next" -> listOf(2 to 1, 4 to 2)
             else -> listOf(ninomaeSize(kind, ui.screen))
         }
         Offer(name, sizes.map { (w, h) -> Triple("$w × $h", w, h) }, 0, {
@@ -313,7 +317,7 @@ private fun Cards(source: Source?, offers: List<Offer>, start: Int, onBack: () -
 @Composable
 private fun Picture(info: AppWidgetProviderInfo) {
     val ctx = LocalContext.current
-    val dpi = ctx.resources.displayMetrics.densityDpi
+    val dpi = LocalConfiguration.current.densityDpi
     // null while it's being read, then the picture or that there's none.
     val pic by produceState<Pair<ImageBitmap?, Boolean>?>(null, info.provider) {
         value = withContext(Dispatchers.IO) {
@@ -343,6 +347,7 @@ private fun Picture(info: AppWidgetProviderInfo) {
 }
 
 /** The sample an app ships of its widget, drawn with that app's own theme (many take their sizes from it) and none of its code. */
+@SuppressLint("ResourceType")
 private fun sampleOf(ctx: Context, info: AppWidgetProviderInfo): View? = runCatching {
     val theirs = ctx.createPackageContext(info.provider.packageName, Context.CONTEXT_RESTRICTED)
     theirs.setTheme(theirs.applicationInfo.theme)

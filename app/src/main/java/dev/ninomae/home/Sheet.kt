@@ -122,8 +122,8 @@ fun Sheet(st: HomeState, ui: Ui, compact: Boolean, barH: Dp, modifier: Modifier)
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val focus = remember { FocusRequester() }
-    val notes by NotifService.notes.collectAsState()
-    val badged = remember(notes, st.dots) { if (st.dots) notes.map { it.pkg }.toSet() else emptySet() }
+    val waiting by NotifService.badged.collectAsState()
+    val badged = if (st.dots) waiting else emptySet()
 
     // Opening focuses search (keyboard up); closing clears it and goes back to everything.
     LaunchedEffect(ui.inApps) {
@@ -216,7 +216,7 @@ fun Sheet(st: HomeState, ui: Ui, compact: Boolean, barH: Dp, modifier: Modifier)
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val most0 = if (most.isEmpty() || q.isNotEmpty()) 0.dp else MOST_H
     val frame = BAR_PAD + TABS_H + most0 + 6.dp + FIELD_H + BAR_PAD + PANEL_GAP
-    val clock = if (compact && st.clockDrawer) with(density) { ui.clockPx.toDp() } else 0.dp
+    val clock = if (!st.clockDrawer) 0.dp else if (compact) with(density) { ui.clockPx.toDp() } else INNER_CLOCK_H
     val browsing = (screenH - barH - clock - PANEL_GAP - nav - frame).coerceIn(200.dp, 470.dp)
     val typing = (screenH - barH - 4.dp - with(density) { under.toDp() } - frame).coerceIn(120.dp, 470.dp)
     // Kept while it closes, when the keyboard is on its way down too.
@@ -404,7 +404,7 @@ fun Modifier.fadeEnds(): Modifier = graphicsLayer { compositingStrategy = Compos
 }
 
 /** Swiping sideways goes a tab on (1) or back (-1), once per swipe. */
-private fun Modifier.swipeAcross(onStep: (Int) -> Unit): Modifier = pointerInput(Unit) {
+fun Modifier.swipeAcross(onStep: (Int) -> Unit): Modifier = pointerInput(Unit) {
     var gone = 0f
     detectHorizontalDragGestures(
         onDragStart = { gone = 0f },

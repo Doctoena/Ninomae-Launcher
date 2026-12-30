@@ -99,10 +99,8 @@ fun homeToJson(items: List<HomeItem>): String {
 fun HomeState.pageCount(screen: Int): Int =
     (home.filter { it.screen == screen }.maxOfOrNull { it.page } ?: 0) + 1
 
-/** Rows the clock drawer covers on the cover screen's first page: nothing can sit under it. */
-const val CLOCK_ROWS = 2
-
-fun HomeState.heldRows(screen: Int, page: Int): Int = if (clockDrawer && screen == 1 && page == 0) CLOCK_ROWS else 0
+/** Rows the clock drawer covers on each screen's first page: nothing can sit under it. The inner screen's rows are taller unless there are six. */
+fun HomeState.heldRows(screen: Int, page: Int): Int = if (!clockDrawer || page != 0) 0 else if (screen == 1 || gridRows(0) >= 6) 2 else 1
 
 /** The clock widget steps aside on the page that has the clock drawer. It keeps its place for when the drawer is off. */
 fun HomeState.underDrawer(i: HomeItem): Boolean = heldRows(i.screen, i.page) > 0 && i.type == "nwidget" && i.kind == "clock"
@@ -248,6 +246,12 @@ fun HomeState.removeFromFolder(folderId: String, key: String) {
     commit(home.filter { it.id != folderId } + listOfNotNull(next))
 }
 
+/** A new folder of [apps] in the first free spot. */
+fun HomeState.addFolder(apps: List<String>, screen: Int, page: Int) {
+    val (p, x, y) = firstFree(screen, 1, 1, page)
+    commit(home + HomeItem(newId(), screen, p, x, y, type = "folder", apps = apps.distinct(), name = "Folder"))
+}
+
 fun HomeState.addNinomaeWidget(kind: String, screen: Int, page: Int, size: Pair<Int, Int>? = null) {
     val (w, h) = size ?: ninomaeSize(kind, screen)
     val (p, x, y) = firstFree(screen, w, h, page)
@@ -267,7 +271,8 @@ fun HomeState.addShortcut(id: String, pkg: String, serial: Long, label: String, 
 }
 
 fun ninomaeSize(kind: String, screen: Int): Pair<Int, Int> = when (kind) {
-    "stack" -> if (screen == 0) 4 to 3 else 4 to 3
+    "stack" -> 4 to 2
+    "next" -> 2 to 1
     "clock" -> 4 to 1
     "calendar" -> 4 to 4
     "photos" -> 4 to 2
@@ -275,10 +280,11 @@ fun ninomaeSize(kind: String, screen: Int): Pair<Int, Int> = when (kind) {
 }
 
 val ninomaeWidgets = listOf(
-    Triple("stack", "Ninomae stack", "Greeting, player and jump back in, joined"),
-    Triple("greeting", "Greeting", "Your name, the date, battery and uptime"),
-    Triple("player", "Player", "What's playing, tinted by the cover"),
+    Triple("stack", "Ninomae stack", "Greeting, player and jump back in"),
+    Triple("greeting", "Greeting", "Your name, the date and the weather"),
+    Triple("player", "Player", "What's playing"),
     Triple("jump", "Jump back in", "Your pairs and recent apps"),
+    Triple("next", "Next", "The next thing in your calendar"),
     Triple("calendar", "Calendar", "This month and what's coming up"),
     Triple("photos", "Photos", "On this day, favourites or random, from your Immich"),
     Triple("clock", "Clock", "A big clock and the date, right on the wallpaper"),

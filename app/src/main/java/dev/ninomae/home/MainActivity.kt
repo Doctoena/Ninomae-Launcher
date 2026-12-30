@@ -1,5 +1,8 @@
 package dev.ninomae.home
 
+import kotlinx.coroutines.delay
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.Lifecycle
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
@@ -10,9 +13,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 
@@ -60,41 +60,30 @@ class MainActivity : ComponentActivity() {
         )
         window.isNavigationBarContrastEnforced = false
         st = HomeState.get(this)
-        applyStatusBar()
         st.load()
         AppWidgets.init(this)
         ui.askPermissions = { permissions.launch(it) }
         ui.backup = { saveBackup.launch("ninomae-launcher-${java.time.LocalDate.now()}.json") }
         ui.pickWallpaper = { pickWallpaper.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
         ui.restore = { openBackup.launch(arrayOf("application/json", "text/plain", "*/*")) }
+        // What's next and the weather, again every ten minutes while home is showing (coming back does it too).
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    delay(10 * 60_000L)
+                    Glance.refresh(this@MainActivity, st)
+                }
+            }
+        }
         setContent {
             NinomaeTheme(st.colourSource, st.swatch, st.wallSeed) {
               androidx.compose.runtime.CompositionLocalProvider(LocalIconStyle provides st.iconStyle, LocalIconShape provides st.iconShape) {
                 // Home never closes on back; back only closes what's open.
-                BackHandler { if (ui.layer != Layer.None) ui.back() else ui.editing = false }
+                BackHandler { if (ui.layer != Layer.None) ui.back() else ui.editBack() }
                 Home(st, ui)
               }
             }
         }
-    }
-
-    /**
-     * Each screen picks its own status bar: Ninomae's bar replaces Android's (a swipe from the top edge
-     * still shows it briefly), or Samsung's stays like in every other app.
-     */
-    fun applyStatusBar() {
-        val cover = resources.configuration.screenWidthDp < 600
-        val own = if (cover) st.barCover else st.barInner
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (own) hide(WindowInsetsCompat.Type.statusBars()) else show(WindowInsetsCompat.Type.statusBars())
-        }
-    }
-
-    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
-        super.onConfigurationChanged(newConfig)
-        // Folding or unfolding switches screens, and each has its own choice.
-        applyStatusBar()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -108,7 +97,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        Status.start(this)
         AppWidgets.start()
     }
 
@@ -116,7 +104,6 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         st.refreshAccess()
         st.checkWallpaper()
-        applyStatusBar()
         Glance.refresh(this, st)
         Clock.start()
         Clock.tick()
@@ -124,7 +111,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         Clock.stop()
-        Status.stop(this)
         AppWidgets.stop()
         super.onStop()
     }
@@ -135,10 +121,5 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             super.onActivityResult(requestCode, resultCode, data)
         }
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) applyStatusBar()
     }
 }

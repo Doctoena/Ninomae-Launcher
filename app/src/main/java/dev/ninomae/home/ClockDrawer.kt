@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -12,7 +11,8 @@ import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -21,7 +21,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.PlatformTextStyle
@@ -40,118 +39,69 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 /**
- * The top of the cover screen: the bar and the clock drawer as one piece of glass. The bar has the day, what's
- * waiting and the phone's state; the drawer under it the time, the next hours of weather and what's next.
- * [open] (0..1) is how far the drawer is out: it slides up into the bar on other pages and under other drawers.
- * Swipe sideways on it for the pages, down for the controls.
+ * The top of the cover screen: the clock drawer, with Android's status bar over its glass. It has the time, the next
+ * hours of weather and what's next. [open] (0..1) is how far it's out: it slides up on other pages and under other drawers.
+ * Swipe sideways on it for the pages. Pulled down (or tapped)
+ * it opens to your week, and further to the month.
  */
 @Composable
-fun CoverTop(st: HomeState, ui: Ui, own: Boolean, barH: Dp, open: () -> Float, inkAlpha: () -> Float, modifier: Modifier) {
+fun CoverTop(st: HomeState, ui: Ui, barH: Dp, open: () -> Float, modifier: Modifier) {
     val pager = ui.pager
+    val out = { if (st.clockDrawer) open().coerceIn(0f, 1f) else 0f }
     Column(
-        modifier.fillMaxWidth()
-            .edgeGlass(st, fromTop = true, r = { lerp(0.dp, DRAWER_R, open().coerceIn(0f, 1f)) })
+        modifier.fillMaxWidth().graphicsLayer { alpha = barGlass(out()) }
+            .edgeGlass(st, r = { lerp(0.dp, DRAWER_R, out()) })
             .then(
-                if (pager != null) Modifier.scrollable(pager, Orientation.Horizontal, reverseDirection = true, flingBehavior = PagerDefaults.flingBehavior(pager))
+                if (pager != null) Modifier.scrollable(pager, Orientation.Horizontal, enabled = ui.layer == Layer.None, reverseDirection = true, flingBehavior = PagerDefaults.flingBehavior(pager))
                 else Modifier,
             )
-            .pullDeck(ui)
+            .then(if (ui.editing || !st.clockDrawer) Modifier else Modifier.pullWeek(ui))
             // Holding the glass edits the home screen, as on the wallpaper.
-            .pointerInput(Unit) { detectTapGestures(onLongPress = { if (!st.locked && ui.layer == Layer.None) ui.editing = true }) },
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { if (!ui.editing && st.clockDrawer) ui.toggle(Layer.Day) },
+                    onLongPress = { if (!st.locked && ui.layer == Layer.None) ui.editing = true },
+                )
+            },
     ) {
-        Box(Modifier.fillMaxWidth().height(barH).graphicsLayer { alpha = inkAlpha() }) { if (own) CoverBar(ui) }
-        if (st.clockDrawer) Box(
+        Spacer(Modifier.height(barH))
+        if (st.clockDrawer) Column(
             Modifier.clipToBounds().layout { m, c ->
                 val p = m.measure(c)
-                ui.clockPx = p.height
-                val h = (p.height * open().coerceIn(0f, 1f)).roundToInt()
+                if (!ui.dayShown) ui.clockPx = p.height
+                val h = (p.height * out()).roundToInt()
                 layout(p.width, h) { p.place(0, h - p.height) }
-            }.graphicsLayer { alpha = ((open() - 0.3f) / 0.7f).coerceIn(0f, 1f) },
-        ) { ClockBody(showDate = !own) }
-    }
-}
-
-/** Pull the control deck down from here, whatever swiping down on the wallpaper does. */
-private fun Modifier.pullDeck(ui: Ui): Modifier = pointerInput(Unit) {
-    val vt = VelocityTracker()
-    detectVerticalDragGestures(
-        onDragStart = { vt.resetTracking(); ui.gesturing = true },
-        onDragEnd = { ui.settleDeck(vt.calculateVelocity().y) },
-        onDragCancel = { ui.settleDeck(0f) },
-    ) { c, dy ->
-        vt.addPosition(c.uptimeMillis, c.position)
-        ui.deck = (ui.deck + dy / (ui.screenHpx * 0.5f)).coerceIn(0f, 1f)
-    }
-}
-
-/** The day and how many notifications on the left of the camera, the phone's state on the right. Tap either for the controls. */
-@Composable
-private fun CoverBar(ui: Ui) {
-    val pal = LocalPal.current
-    val ctx = LocalContext.current
-    val notes by NotifService.notes.collectAsState()
-    Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.fillMaxHeight().clip(RoundedCornerShape(12.dp)).clickable { Actions.calendar(ctx) }.padding(horizontal = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) { Lbl(rememberNow().format(DateTimeFormatter.ofPattern("EEE d MMM")), size = 14.sp, weight = FontWeight.SemiBold) }
-        if (notes.isNotEmpty()) Box(
-            Modifier.fillMaxHeight().clip(RoundedCornerShape(12.dp)).clickable { ui.toggle(Layer.Deck) }.padding(horizontal = 4.dp),
-            contentAlignment = Alignment.Center,
-        ) { CountChip(notes.size) }
-        Spacer(Modifier.weight(1f))
-        PhoneState(Modifier.fillMaxHeight().clip(RoundedCornerShape(12.dp)).clickable { ui.toggle(Layer.Deck) }.padding(horizontal = 8.dp))
-    }
-}
-
-/** A bell and how many notifications are waiting. */
-@Composable
-fun CountChip(n: Int) {
-    val pal = LocalPal.current
-    Row(
-        Modifier.height(22.dp).clip(RoundedCornerShape(11.dp)).background(pal.acc.copy(alpha = 0.22f)).padding(horizontal = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Glyph("notifications", size = 14.dp, color = pal.acc, fill = true)
-        Lbl("$n", size = 12.sp, weight = FontWeight.SemiBold)
-    }
-}
-
-/** Silent, Do not disturb, Wi-Fi, signal and the battery: only what applies. */
-@Composable
-fun PhoneState(modifier: Modifier) {
-    val pal = LocalPal.current
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (Status.dnd) Glyph("do_not_disturb_on", size = 16.dp, color = pal.acc, fill = true)
-        else if (Status.silent) Glyph("volume_off", size = 17.dp, color = pal.sub, fill = true)
-        if (Status.wifi) Glyph("wifi", size = 18.dp)
-        val bars = when (Status.signal) {
-            0 -> "signal_cellular_0_bar"
-            1 -> "signal_cellular_1_bar"
-            2 -> "signal_cellular_2_bar"
-            3 -> "signal_cellular_3_bar"
-            4 -> "signal_cellular_4_bar"
-            else -> null
+            }.graphicsLayer { alpha = ((out() - 0.3f) / 0.7f).coerceIn(0f, 1f) },
+        ) {
+            ClockBody(ui = ui)
+            // Only there while it's open or being pulled, so the calendar isn't read for nothing.
+            if (ui.dayShown) Box(
+                Modifier.clipToBounds().layout { m, c ->
+                    val p = m.measure(c)
+                    // How far a pull to the first stop goes: the week without the month, less the piece that folds away.
+                    ui.dayPx = (p.height - ui.dayMore * ui.morePx - ui.nextPx).coerceAtLeast(1f)
+                    layout(p.width, (p.height * ui.day.coerceIn(0f, 1f)).roundToInt()) { p.place(0, 0) }
+                },
+            ) { WeekBody(ui) }
         }
-        if (bars != null) Glyph(bars, size = 16.dp) else if (!Status.wifi) Glyph("wifi_off", size = 18.dp, color = pal.sub)
-        Spacer(Modifier.width(1.dp))
-        Battery()
-        Lbl("${Status.battery}%", size = 14.sp, weight = FontWeight.SemiBold)
     }
 }
 
-/** The time with the weather beside it, then the next hours and what's next. [brief] leaves out all but the first line. */
+/**
+ * How much glass is behind Android's status bar: all of it with the clock drawer out ([out]), none
+ * otherwise, so other pages have the plain bar.
+ */
+fun barGlass(out: Float): Float = (out * 3f).coerceIn(0f, 1f)
+
+/** The time with the weather beside it, then the next hours and what's next. [brief] leaves out all but the first line. With [ui], what's next folds away as the drawer opens, since the list has it. */
 @Composable
-fun ClockBody(showDate: Boolean, brief: Boolean = false) {
+fun ClockBody(brief: Boolean = false, ui: Ui? = null) {
     val pal = LocalPal.current
     val ctx = LocalContext.current
     val now = rememberNow()
     val w = Glance.weather
     val ev = Glance.event
-    // Android shares the next alarm with any app; read it again each minute.
-    val alarm = remember(now.minute) { ctx.getSystemService(android.app.AlarmManager::class.java)?.nextAlarmClock?.triggerTime }
-    val alarmSoon = alarm?.takeIf { Duration.between(now, at(it)).toHours() < 20 }
+    val alarmSoon = nextAlarm()?.takeIf { Duration.between(now, at(it)).toHours() < 20 }
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             BasicText(
@@ -166,7 +116,7 @@ fun ClockBody(showDate: Boolean, brief: Boolean = false) {
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (showDate) Lbl(now.format(DateTimeFormatter.ofPattern("EEE d MMM")), size = 14.sp, weight = FontWeight.SemiBold)
+                Lbl(now.format(DateTimeFormatter.ofPattern("EEE d MMM")), size = 14.sp, weight = FontWeight.SemiBold)
                 if (w != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Glyph(w.glyph, size = 22.dp, color = pal.acc, fill = true)
@@ -189,7 +139,9 @@ fun ClockBody(showDate: Boolean, brief: Boolean = false) {
         Spacer(Modifier.height(10.dp))
         val hours = w?.hours.orEmpty()
         val next = ev != null || alarmSoon != null
-        if (hours.isNotEmpty()) Row(Modifier.fillMaxWidth().height(78.dp).flat(stackEnds(true, !next)).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        val folded by remember { derivedStateOf { ui != null && ui.day > 0.5f } }
+        if (!next) SideEffect { ui?.nextPx = 0f }
+        if (hours.isNotEmpty()) Row(Modifier.fillMaxWidth().height(78.dp).flat(stackEnds(true, !next || folded)).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             hours.forEach { h ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Lbl(h.at.ifEmpty { "Now" }, size = 11.5.sp, color = if (h.at.isEmpty()) pal.acc else pal.sub)
@@ -198,12 +150,20 @@ fun ClockBody(showDate: Boolean, brief: Boolean = false) {
                 }
             }
         }
-        if (hours.isNotEmpty() && next) Spacer(Modifier.height(GAP))
-        val first = hours.isEmpty()
-        if (ev != null) {
-            val day = if (at(ev.begin).toLocalDate() != now.toLocalDate()) "Tomorrow, " else ""
-            NextPiece(ev.title, day + timeText(ctx, ev.begin) + (if (ev.place.isEmpty()) "" else " · ${ev.place}"), until(now, at(ev.begin)), stackEnds(first, true)) { Actions.calendar(ctx) }
-        } else if (alarmSoon != null) NextPiece("Alarm", timeText(ctx, alarmSoon), until(now, at(alarmSoon)), stackEnds(first, true)) { Actions.clock(ctx) }
+        if (next) Column(
+            if (ui == null) Modifier else Modifier.clipToBounds().layout { m, c ->
+                val p = m.measure(c)
+                ui.nextPx = p.height.toFloat()
+                layout(p.width, (p.height * (1f - ui.day.coerceIn(0f, 1f))).roundToInt()) { p.place(0, 0) }
+            }.graphicsLayer { alpha = (1f - ui.day * 2f).coerceIn(0f, 1f) },
+        ) {
+            if (hours.isNotEmpty()) Spacer(Modifier.height(GAP))
+            val first = hours.isEmpty()
+            if (ev != null) {
+                val day = if (at(ev.begin).toLocalDate() != now.toLocalDate()) "Tomorrow, " else ""
+                NextPiece(ev.title, day + timeText(ctx, ev.begin) + (if (ev.place.isEmpty()) "" else " · ${ev.place}"), until(now, at(ev.begin)), stackEnds(first, true)) { Actions.calendar(ctx) }
+            } else if (alarmSoon != null) NextPiece("Alarm", timeText(ctx, alarmSoon), until(now, at(alarmSoon)), stackEnds(first, true)) { Actions.clock(ctx) }
+        }
     }
 }
 

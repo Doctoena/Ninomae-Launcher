@@ -1,12 +1,12 @@
 package dev.ninomae.home
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.clip
@@ -21,11 +21,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,7 +30,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.areStatusBarsVisible
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -61,7 +57,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.geometry.Offset
@@ -78,7 +73,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -86,7 +80,10 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
-enum class Layer { None, Deck, Apps, Menu, PairMenu, PairMaker, Settings, Widgets, Folder, Rename, Tags, TagEdit, Edge }
+enum class Layer { None, Apps, Menu, PairMenu, PairMaker, Settings, Widgets, Folder, Rename, Tags, TagEdit, Edge, Day }
+
+/** What all pages share (the dock, the page dots) steps out between two pages in edit mode, where each page is a card of its own. */
+val Ui.sharedAlpha: Float get() = 1f - (kotlin.math.abs(pos - pos.roundToInt()) * 3f).coerceAtMost(1f) * editFade
 
 /** Which overlay is open, what's being held or dragged, and where the grid and dock sit. */
 class Ui {
@@ -94,23 +91,43 @@ class Ui {
     var editing by mutableStateOf(false)
     /** 0..1 as edit mode fades in; read only in graphicsLayer. */
     var editFade by mutableFloatStateOf(0f)
-    /** The home item picked in edit mode: it gets handles, and the bottom bar becomes its card. */
+    /** 0..1 as the things to add open under the page, which steps back further. */
+    var addFade by mutableFloatStateOf(0f)
+    val editShown by androidx.compose.runtime.derivedStateOf { editing || editFade > 0.001f }
+    /** What's open under the page in edit mode. */
+    var tray by mutableStateOf(Tray.None)
+    /** Opens the widget picker straight on one app's widgets: its package, and which one. */
+    var pickOpen by mutableStateOf<Pair<String, Int>?>(null)
+    /** The home item picked in edit mode: it gets handles, and the words under the page become its own. */
     var selected by mutableStateOf<String?>(null)
     /** The widget picker was opened from the widgets page: what's picked goes there. */
     var pickForFeed by mutableStateOf(false)
     /** The widgets page is being edited, and its list of pieces to add is open. */
     var feedEditing by mutableStateOf(false)
     var feedAdding by mutableStateOf(false)
+    /** Edit the widgets page once it's reached. */
+    var feedNext = false
     fun feedDone() { feedEditing = false; feedAdding = false }
 
-    /** How far the control deck is pulled down and the app sheet raised (0..1); they follow the finger. */
-    var deck by mutableFloatStateOf(0f)
+    /** How far the app sheet is raised (0..1); it follows the finger. */
     var sheet by mutableFloatStateOf(0f)
+    /** How far the clock drawer is pulled open for the month and your day (0..1), and how much taller that makes it (px). */
+    var day by mutableFloatStateOf(0f)
+    var dayPx by mutableFloatStateOf(700f)
+    /** On the cover it opens in two stops, the week and then the month: how far it's between them (0..1), the month's extra height, and whether that's the stop it's at. */
+    var dayMore by mutableFloatStateOf(0f)
+    var morePx by mutableFloatStateOf(500f)
+    var dayFull by mutableStateOf(false)
+    /** How tall the next event's piece under the cover's clock is, which folds away as the drawer opens (px). */
+    var nextPx = 0f
+    val dayShown by androidx.compose.runtime.derivedStateOf { day > 0.001f || layer == Layer.Day }
     /** How far settings has faded in (0..1). */
     var settings by mutableFloatStateOf(0f)
     var gesturing by mutableStateOf(false)
     var screenHpx by mutableFloatStateOf(2000f)
     var screenWdp by mutableFloatStateOf(400f)
+    var screenWpx by mutableFloatStateOf(1000f)
+    var dpPx by mutableFloatStateOf(1f)
     /** Set by the activity: ask Android for permissions, and bumped when the answer comes back. */
     var askPermissions: (Array<String>) -> Unit = {}
     var permissionTick by mutableIntStateOf(0)
@@ -138,10 +155,29 @@ class Ui {
     /** Which widget each stack is showing (for taking one out). */
     val stackPage = androidx.compose.runtime.mutableStateMapOf<String, Int>()
 
-    /** Let go of the deck: a flick or past a third opens it, otherwise it slides back. */
-    fun settleDeck(velocityY: Float) {
-        val open = velocityY > 1400f || (velocityY > -1400f && deck > 0.33f)
-        layer = if (open) Layer.Deck else if (layer == Layer.Deck) Layer.None else layer
+    /** Let go of the clock drawer's month and day: a flick or past two fifths opens it, otherwise it slides back. */
+    fun settleDay(velocityY: Float) {
+        val open = velocityY > 900f || (velocityY > -900f && day > 0.4f)
+        layer = if (open) Layer.Day else if (layer == Layer.Day) Layer.None else layer
+        gesturing = false
+    }
+
+    /** The cover's, with its two stops: a flick goes on to the next one, and so does a pull a quarter of the way there. */
+    fun settleWeek(velocityY: Float) {
+        val y = day * dayPx + dayMore * morePx
+        val stops = listOf(0f, dayPx, dayPx + morePx)
+        val from = if (layer != Layer.Day) 0 else if (dayFull) 2 else 1
+        val near = stops.indices.minBy { kotlin.math.abs(stops[it] - y) }
+        val to = when {
+            velocityY > 700f -> stops.indexOfFirst { it > y + 1f }.let { if (it < 0) 2 else it }
+            velocityY < -700f -> stops.indexOfLast { it < y - 1f }.coerceAtLeast(0)
+            near != from -> near
+            from < 2 && y > stops[from] + (stops[from + 1] - stops[from]) * 0.25f -> from + 1
+            from > 0 && y < stops[from] - (stops[from] - stops[from - 1]) * 0.25f -> from - 1
+            else -> from
+        }
+        dayFull = to == 2
+        layer = if (to > 0) Layer.Day else if (layer == Layer.Day) Layer.None else layer
         gesturing = false
     }
 
@@ -173,15 +209,21 @@ class Ui {
     var page by mutableIntStateOf(0)
     var jumpToPage by mutableStateOf<Int?>(null)
     var gridRect by mutableStateOf(Rect.Zero)
-    var cellW by mutableFloatStateOf(0f)
-    var cellH by mutableFloatStateOf(0f)
+    /** A cell as it is on screen, so smaller while the page is stepped back. */
+    val cellW get() = gridRect.width / gridCols(screen)
+    val cellH get() = gridRect.height / gridRows(screen)
     var cellWdp by mutableFloatStateOf(90f)
     var cellHdp by mutableFloatStateOf(130f)
-    /** The home pages, and which one shows (the first is 0, the widgets page -1), as they move. */
+    /** The home pages. */
     var pager by mutableStateOf<androidx.compose.foundation.pager.PagerState?>(null)
-    var pagePos by mutableFloatStateOf(0f)
-    /** How much of the grid's top the clock drawer covers on this page. */
-    var heldPx by mutableFloatStateOf(0f)
+    /** How many pages come before the first home page in [pager], and which one shows right now, as they move (the first is 0, the widgets page -1). */
+    var pagerOff by mutableIntStateOf(0)
+    val pos: Float get() = pager?.let { it.currentPage + it.currentPageOffsetFraction - pagerOff } ?: 0f
+    /** Where the grid starts on the page (dp). */
+    var gridTopDp by mutableFloatStateOf(48f)
+    /** How many rows at the grid's top the clock drawer covers on this page. */
+    var heldNow by mutableIntStateOf(0)
+    val heldPx get() = cellH * heldNow
     /** How tall the clock drawer is under the bar when it's out (px). */
     var clockPx by mutableIntStateOf(0)
     /** The app drawer needs the clock's room (the keyboard is up), so the clock steps aside. */
@@ -306,19 +348,19 @@ fun Home(st: HomeState, ui: Ui) {
         val screenW = maxWidth
         val density = LocalDensity.current
         val screenHpx = with(density) { screenH.toPx() }
-        SideEffect { ui.screenHpx = screenHpx; ui.screenWdp = screenW.value }
-        val ctxHome = LocalContext.current
-        LaunchedEffect(Unit) {
-            while (true) {
-                kotlinx.coroutines.delay(10 * 60_000L)
-                Glance.refresh(ctxHome, st)
-            }
-        }
+        SideEffect { ui.screenHpx = screenHpx; ui.screenWdp = screenW.value; ui.screenWpx = with(density) { screenW.toPx() }; ui.dpPx = density.density }
 
-        // The deck and sheet follow the finger; otherwise they spring to wherever the layer says.
+        // What a finger pulls follows it; otherwise it springs to wherever the layer says.
         LaunchedEffect(ui.layer, ui.gesturing) {
-            if (!ui.gesturing) animate(ui.deck, if (ui.layer == Layer.Deck) 1f else 0f, animationSpec = spring(0.84f, 380f)) { v, _ -> ui.deck = v }
+            if (!ui.gesturing) animate(ui.day, if (ui.layer == Layer.Day) 1f else 0f, animationSpec = spring(1f, 380f)) { v, _ -> ui.day = v }
         }
+        LaunchedEffect(ui.layer, ui.dayFull, ui.gesturing) {
+            if (ui.gesturing) return@LaunchedEffect
+            if (ui.layer != Layer.Day) ui.dayFull = false
+            animate(ui.dayMore, if (ui.layer == Layer.Day && ui.dayFull) 1f else 0f, animationSpec = spring(1f, 380f)) { v, _ -> ui.dayMore = v }
+        }
+        // Each screen has its own: folding or unfolding the phone closes it.
+        LaunchedEffect(compact) { if (ui.layer == Layer.Day) ui.close() }
         LaunchedEffect(ui.layer) {
             animate(ui.settings, if (ui.layer == Layer.Settings) 1f else 0f, animationSpec = spring(1f, 380f)) { v, _ -> ui.settings = v }
         }
@@ -326,41 +368,51 @@ fun Home(st: HomeState, ui: Ui) {
             if (!ui.gesturing) animate(ui.sheet, if (ui.inApps) 1f else 0f, animationSpec = spring(1f, 380f)) { v, _ -> ui.sheet = v }
         }
 
-        // Ninomae's bar or Samsung's status bar, chosen per screen in settings.
-        val ownBar = if (compact) st.barCover else st.barInner
-        val activity = LocalContext.current as? MainActivity
-        LaunchedEffect(ownBar, compact) { activity?.applyStatusBar() }
+        // Edit mode: the page steps back, once its wallpaper is there to step back with it.
+        LaunchedEffect(ui.editing, compact, st.glass) {
+            if (ui.editing) st.loadWall(if (compact) 1 else 0) else { ui.selected = null; ui.tray = Tray.None }
+            animate(ui.editFade, if (ui.editing) 1f else 0f, animationSpec = spring(1f, 320f)) { v, _ -> ui.editFade = v.coerceIn(0f, 1f) }
+            if (!ui.editing) st.dropWall()
+        }
+        LaunchedEffect(ui.editing && ui.tray == Tray.Add) {
+            animate(ui.addFade, if (ui.editing && ui.tray == Tray.Add) 1f else 0f, animationSpec = spring(1f, 320f)) { v, _ -> ui.addFade = v.coerceIn(0f, 1f) }
+        }
 
         val open = ui.layer != Layer.None
         val floating = ui.layer == Layer.Menu || ui.layer == Layer.PairMenu
         val edge = ui.layer == Layer.Edge
-        val panel = open && !floating && !edge && ui.layer != Layer.Deck && ui.layer != Layer.Apps && ui.layer != Layer.Settings && ui.layer != Layer.Widgets
+        val panel = open && !floating && !edge && ui.layer != Layer.Day && ui.layer != Layer.Apps && ui.layer != Layer.Settings && ui.layer != Layer.Widgets
         val panelDim by animateFloatAsState(if (ui.inFolder) 0.22f else if (panel) 0.4f else if (floating) 0.3f else if (edge) 0.14f else 0f, label = "dim")
-        val dim = maxOf(panelDim, ui.deck * 0.45f, ui.sheet * 0.45f)
-        val insets = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-            .windowInsetsPadding(WindowInsets.navigationBars)
+        val dim = maxOf(panelDim, ui.sheet * 0.45f, ui.day * 0.3f)
+        val covered by animateFloatAsState(if (ui.layer == Layer.PairMaker || ui.layer == Layer.Tags || ui.layer == Layer.TagEdit || ui.layer == Layer.Rename) 1f else 0f, spring(1f, 420f), label = "covered")
 
-        // Samsung's status bar still slides in for a moment on a swipe from the top; ours steps aside meanwhile.
-        val systemBar = WindowInsets.areStatusBarsVisible
-        val ours by animateFloatAsState(if (systemBar) 0f else 1f, label = "ourBar")
-
-        // The bar is as tall as Android's own, whether or not that one shows, so the camera sits in its middle.
+        // Android's status bar; everything starts under it.
         val barH = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(this).toDp() }.coerceAtLeast(40.dp)
 
-        // ---------- desktop (eases back under settings) ----------
+        // ---------- desktop (eases back under settings, and further in edit mode) ----------
+        if (ui.editShown) EditBackdrop(st, ui, Modifier.zIndex(-3f))
+        // The glass on a page lies on that page's own wallpaper while each has one.
+        val onDock = remember(st, ui) { { if (st.wall != null && ui.editShown) ui.cardRect(ui.pos.roundToInt()) else null } }
+        val onFirst = remember(st, ui) { { if (st.wall != null && ui.editShown) ui.cardRect(0) else null } }
         Column(
             Modifier.zIndex(-2f).fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                .graphicsLayer { val k = 1f - 0.06f * ui.settings; scaleX = k; scaleY = k; alpha = (1f - (if (st.glass == null) 0.8f else 1f) * ui.settings).coerceAtLeast(0f) },
+                .graphicsLayer {
+                    val s = 1f - 0.06f * ui.settings
+                    val k = ui.pageK * s
+                    scaleX = k; scaleY = k
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                    translationY = ui.cardBottom - ui.pageK * size.height + size.height * (ui.pageK - k) / 2
+                    alpha = (1f - (if (st.glass == null) 0.8f else 1f) * ui.settings).coerceAtLeast(0f)
+                },
         ) {
             Spacer(Modifier.height(barH + 8.dp))
+            SideEffect { ui.gridTopDp = barH.value + 8f }
             HomeGrid(st, ui, compact, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 4.dp))
-            // The app drawer takes the dock's place.
-            Box(Modifier.fillMaxWidth().padding(top = 8.dp).graphicsLayer { alpha = 1f - ui.sheet }, contentAlignment = Alignment.BottomCenter) {
-                // Crossfade between the dock and edit mode's bar, both kept centred (Crossfade's own box pinned them left).
+            // The app drawer takes the dock's place, and so do the panels that open there.
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp).graphicsLayer { alpha = (1f - maxOf(ui.sheet, covered)) * ui.sharedAlpha }, contentAlignment = Alignment.BottomCenter) {
+                // Crossfade between the dock and the widgets page's bar, both kept centred (Crossfade's own box pinned them left).
                 androidx.compose.animation.AnimatedContent(
-                    if (ui.editing) 1 else if (ui.feedEditing) 2 else 0,
+                    ui.feedEditing && !ui.editing,
                     transitionSpec = {
                         androidx.compose.animation.fadeIn(tween(220)) togetherWith androidx.compose.animation.fadeOut(tween(160)) using
                             androidx.compose.animation.SizeTransform(clip = false)
@@ -368,21 +420,49 @@ fun Home(st: HomeState, ui: Ui) {
                     contentAlignment = Alignment.BottomCenter,
                     label = "editBar",
                 ) { bar ->
-                    when (bar) { 1 -> EditBar(st, ui); 2 -> FeedTools(st, ui); else -> Dock(st, ui, compact, Modifier) }
+                    if (bar) FeedTools(st, ui) else androidx.compose.runtime.CompositionLocalProvider(LocalWallRect provides onDock) { Dock(st, ui, compact, Modifier) }
                 }
             }
         }
 
-        // ---------- the bar, and on the cover the clock drawer hanging from it ----------
-        // Drawers grow out of the bar, so while one is out the bar sits above the dim with it.
-        val barUp = ui.deck > 0.001f
-        val barAt = Modifier.zIndex(if (barUp) 1f else -1f).graphicsLayer { alpha = 1f - ui.settings }
+        // ---------- the clock drawer, behind the status bar ----------
+        // Drawers grow out of its glass, so while one is out it sits above the dim with it.
+        val barUp = ui.dayShown
+        // In edit mode it's part of the first page, and goes where that goes.
+        val barAt = Modifier.zIndex(if (barUp) 1f else -1f).graphicsLayer {
+            alpha = 1f - ui.settings
+            if (ui.editShown) {
+                val r = ui.cardRect(0)
+                val k = r.width / ui.screenWpx
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = k; scaleY = k
+                translationX = r.left; translationY = r.top
+                val c = CornerRadius(40.dp.toPx() * minOf(1f, ui.editFade * 3f) / k)
+                // Only the top corners show: the lower ones are past its end.
+                shape = object : androidx.compose.ui.graphics.Shape {
+                    override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density) =
+                        androidx.compose.ui.graphics.Outline.Rounded(RoundRect(Rect(0f, 0f, size.width, size.height + c.y), c))
+                }
+                clip = true
+            }
+        }.then(if (ui.editing) Modifier.takeTaps { ui.editBack() } else Modifier)
         val aside by animateFloatAsState(if (ui.inApps && ui.sheetCrowds) 1f else 0f, spring(1f, 380f), label = "clockAside")
-        if (compact) CoverTop(
-            st, ui, ownBar, barH,
-            open = { (1f - kotlin.math.abs(ui.pagePos)).coerceIn(0f, 1f) * (1f - maxOf(ui.deck, aside)) },
-            inkAlpha = { ours }, barAt,
-        ) else InnerBar(st, ui, ownBar, barH, { ours }, barAt)
+        val clockOut = { maxOf((1f - kotlin.math.abs(ui.pos)).coerceIn(0f, 1f), ui.editFade) * (1f - aside) }
+        androidx.compose.runtime.CompositionLocalProvider(LocalWallRect provides onFirst) {
+            if (compact) CoverTop(st, ui, barH, clockOut, barAt)
+            else InnerTop(st, ui, barH, clockOut, barAt)
+        }
+
+        // ---------- edit mode: what's under the page ----------
+        if (ui.editShown) {
+            EditShade(st, ui, Modifier)
+            // The widgets page peeks in on the left: tap it to edit that instead.
+            if (ui.editing && st.feedOn && ui.page == 0 && ui.tray != Tray.Add) Box(
+                Modifier.width(if (compact) 40.dp else 60.dp).fillMaxHeight(0.8f)
+                    .clickable(interactionSource = null, indication = null) { ui.editing = false; ui.jumpToPage = -1; ui.feedNext = true },
+            )
+            EditTools(st, ui, compact)
+        }
 
         // ---------- dim + tap outside to close ----------
         if (open || dim > 0.001f) {
@@ -394,26 +474,22 @@ fun Home(st: HomeState, ui: Ui) {
             )
         }
 
-        // ---------- control deck: pulled down from the top ----------
-        if (ui.deck > 0.001f || ui.layer == Layer.Deck) {
-            Deck(st, ui, { ui.deck }, compact, barH, Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)))
-        }
-
         // ---------- the app drawer ----------
         if (ui.sheet > 0.001f || ui.inApps) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
                 Sheet(st, ui, compact, barH, Modifier.fillMaxSize())
             }
             // Under a menu opened from it the drawer darkens, all but what's held, and a tap closes the menu.
-            val shade by animateFloatAsState(if (floating && ui.inApps) 0.55f else 0f, tween(180), label = "shade")
+            val over = ui.inApps && ui.layer != Layer.Apps
+            val shade by animateFloatAsState(if (over) 0.55f else 0f, tween(180), label = "shade")
             if (shade > 0f) Box(
                 Modifier.fillMaxSize()
-                    .then(if (floating && ui.inApps) Modifier.pointerInput(Unit) { detectTapGestures { ui.back() } } else Modifier)
+                    .then(if (over) Modifier.pointerInput(Unit) { detectTapGestures { ui.back() } } else Modifier)
                     .drawBehind {
                         // A line's highlight stops short of the panel's sides, a logo's fills its spot.
                         val a = if (ui.anchor.width > 240.dp.toPx()) Rect(ui.anchor.left + 10.dp.toPx(), ui.anchor.top, ui.anchor.right - 10.dp.toPx(), ui.anchor.bottom) else ui.anchor
                         val held = Path().apply { addRoundRect(RoundRect(a, CornerRadius(minOf(a.height / 2, 22.dp.toPx())))) }
-                        clipPath(held, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = shade)) }
+                        if (floating) clipPath(held, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = shade)) } else drawRect(Color.Black.copy(alpha = shade))
                     },
             )
         }
@@ -429,37 +505,25 @@ fun Home(st: HomeState, ui: Ui) {
         val widgetsP by animateFloatAsState(if (ui.layer == Layer.Widgets) 1f else 0f, spring(1f, 380f), label = "widgets")
         if (widgetsP > 0.001f) WidgetPicker(st, ui, { widgetsP }, Modifier.fillMaxSize())
 
-        // ---------- panels ----------
-        Box(insets) {
-            Centered(ui.layer == Layer.Tags) {
-                TagsPanel(st, ui, Modifier.width(minOf(screenW - 16.dp, 400.dp)))
-            }
-            Centered(ui.layer == Layer.TagEdit) {
-                TagEditPanel(st, ui, Modifier.width(minOf(screenW - 16.dp, 400.dp)))
-            }
-        }
-
         // ---------- the edge sidebar ----------
         val edgeP by animateFloatAsState(if (edge) 1f else 0f, spring(0.86f, 600f), label = "edge")
         if (edgeP > 0.001f) EdgePanel(st, ui, { edgeP }) { Actions.open(ctxRoot, st, it) }
 
-        // ---------- pair maker: full screen, on the same glass ----------
-        val pairP by animateFloatAsState(if (ui.layer == Layer.PairMaker) 1f else 0f, spring(1f, 380f), label = "pair")
-        if (pairP > 0.001f) PairMaker(st, ui, compact, { pairP }, Modifier.fillMaxSize())
-
-        // ---------- rename: one glass piece sitting on the keyboard ----------
+        // ---------- panels, floating where the app drawer does and riding up on the keyboard ----------
         Box(
-            Modifier.fillMaxSize()
+            Modifier.fillMaxSize().padding(top = barH + 4.dp)
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .padding(bottom = 8.dp),
         ) {
-            AnimatedVisibility(
-                ui.layer == Layer.Rename,
-                Modifier.align(Alignment.BottomCenter).padding(8.dp),
-                enter = fadeIn() + androidx.compose.animation.slideInVertically { it / 3 },
-                exit = fadeOut() + androidx.compose.animation.slideOutVertically { it / 3 },
-            ) { RenamePanel(st, ui, Modifier.width(minOf(screenW - 16.dp, 480.dp))) }
+            val wide = if (compact) Modifier.padding(horizontal = 14.dp).fillMaxWidth() else Modifier.width(420.dp)
+            Raised(ui.layer == Layer.PairMaker) { PairMaker(st, ui, wide.heightIn(max = 640.dp).fillMaxHeight()) }
+            Raised(ui.layer == Layer.Tags) { TagsPanel(st, ui, wide) }
+            Raised(ui.layer == Layer.TagEdit) { TagEditPanel(st, ui, wide) }
+            Raised(ui.layer == Layer.Rename) { RenamePanel(st, ui, wide) }
         }
+        // A new tag that wasn't saved goes again, however its panel was closed.
+        LaunchedEffect(ui.layer) { if (ui.layer != Layer.TagEdit && ui.tagFresh) { ui.tagFresh = false; ui.tagId?.let { st.deleteTag(it) } } }
 
         // ---------- the wallpaper changed elsewhere: a one-time note above the dock ----------
         if (st.glassNote && ui.layer == Layer.None && !ui.editing && ui.drag == null) {
@@ -500,7 +564,7 @@ fun Home(st: HomeState, ui: Ui) {
 
         // ---------- dragging ----------
         if (ui.drag != null) {
-            RemoveZone(st, ui, Modifier.align(Alignment.TopCenter).padding(top = barH))
+            if (!ui.editing) RemoveZone(st, ui, Modifier.align(Alignment.TopCenter).padding(top = barH))
             Ghost(st, ui)
         }
     }
@@ -523,117 +587,16 @@ fun GrowIn(fromBottom: Boolean, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun BoxScope.Centered(visible: Boolean, content: @Composable () -> Unit) {
+private fun BoxScope.Raised(visible: Boolean, content: @Composable () -> Unit) {
     AnimatedVisibility(
         visible,
-        Modifier.align(Alignment.Center).padding(horizontal = 8.dp),
-        enter = fadeIn() + scaleIn(initialScale = 0.95f),
-        exit = fadeOut() + scaleOut(targetScale = 0.97f),
+        Modifier.align(Alignment.BottomCenter),
+        enter = fadeIn() + androidx.compose.animation.slideInVertically(spring(1f, 420f)) { it / 6 },
+        exit = fadeOut() + androidx.compose.animation.slideOutVertically { it / 8 },
     ) { content() }
 }
 
-/** Edit mode swaps the dock for these. */
-/**
- * Edit mode's bottom bar. Nothing picked: a glass capsule (widgets, wallpaper, settings) and a
- * round ✓, with a hint above. Something picked: the bar becomes that item's card and actions.
- * It keeps the dock's height and grows upward over the grid, so nothing on the page moves.
- */
-@Composable
-private fun EditBar(st: HomeState, ui: Ui) {
-    val item = ui.selected?.let { id -> st.home.firstOrNull { it.id == id } }
-    Box(Modifier.fillMaxWidth()) {
-        // The dock's height, down to the screen's edge: what's inside grows upwards out of it.
-        Spacer(Modifier.navigationBarsPadding().height(DOCK_H))
-        Box(Modifier.matchParentSize().wrapContentHeight(Alignment.Bottom, unbounded = true), contentAlignment = Alignment.BottomCenter) {
-            androidx.compose.animation.AnimatedContent(
-                item?.id,
-                transitionSpec = {
-                    (androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.94f)) togetherWith
-                        (androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(targetScale = 0.94f))
-                },
-                contentAlignment = Alignment.BottomCenter,
-                label = "editbar",
-            ) { id ->
-                val it = id?.let { i -> st.home.firstOrNull { h -> h.id == i } }
-                if (it != null) Box(Modifier.navigationBarsPadding().padding(bottom = 6.dp)) { PickedCard(st, ui, it) } else EditTools(st, ui)
-            }
-        }
-    }
-}
-
-@Composable
-private fun EditTools(st: HomeState, ui: Ui) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.frosted(st, RoundedCornerShape(14.dp), wash = 0.72f, edge = 0.09f).padding(horizontal = 14.dp, vertical = 7.dp),
-        ) { Lbl("Tap to change · hold to move", size = 12.sp) }
-        Spacer(Modifier.height(32.dp))
-        // The dock's own bar, with these in place of the apps.
-        Row(Modifier.dockBar(st), verticalAlignment = Alignment.CenterVertically) {
-            EditTool("widgets", "Widgets") { ui.layer = Layer.Widgets }
-            EditTool("wallpaper", "Wallpaper") { ui.pickWallpaper() }
-            EditTool("tune", "Settings") { ui.layer = Layer.Settings }
-            BarLine()
-            Box(
-                Modifier.width(62.dp).fillMaxHeight().pressScale().clickable(interactionSource = null, indication = null) { ui.editing = false },
-                contentAlignment = Alignment.Center,
-            ) { Glyph("check", size = 30.dp, color = LocalPal.current.acc) }
-        }
-    }
-}
-
-@Composable
-private fun EditTool(glyph: String, label: String, onClick: () -> Unit) {
-    Column(
-        Modifier.width(82.dp).fillMaxHeight().pressScale().clickable(interactionSource = null, indication = null, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-    ) {
-        Glyph(glyph, size = 23.dp, color = LocalPal.current.acc)
-        Spacer(Modifier.height(4.dp))
-        Lbl(label, size = 12.sp)
-    }
-}
-
-/** The picked item's card: what it is, its size, and what you can do with it. */
-@Composable
-private fun PickedCard(st: HomeState, ui: Ui, item: HomeItem) {
-    val pal = LocalPal.current
-    val ctx = LocalContext.current
-    val app = if (item.type == "app") st.app(item.app) else null
-    val name = itemName(st, ctx, item)
-    val glyph = itemGlyph(item)
-    val about = if (item.resizable) "${item.w} × ${item.h} · drag the edges to resize" else "Hold to move it"
-    Column(Modifier.width(388.dp).panel(st).padding(8.dp), verticalArrangement = Arrangement.spacedBy(GAP)) {
-        Row(Modifier.fillMaxWidth().height(58.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
-            Row(Modifier.weight(1f).fillMaxHeight().flat(corners(OUTER, INNER, INNER, INNER)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (app != null) PieceIcon(app, 34.dp) else Glyph(glyph, size = 24.dp, color = pal.acc, fill = true)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Lbl(name, size = 15.sp, weight = FontWeight.SemiBold)
-                    Lbl(about, size = 12.sp, color = pal.sub)
-                }
-            }
-            IconPiece("check", corners(INNER, OUTER, INNER, INNER), Modifier.width(62.dp).fillMaxHeight().pressScale(), Tone.Solid, 25.dp) { ui.selected = null }
-        }
-        val actions = buildList<Triple<String, String, () -> Unit>> {
-            if (app != null) add(Triple("edit", "Rename") { ui.selected = null; ui.rename(app.key) })
-            if (item.type == "folder") add(Triple("folder_open", "Open") { ui.selected = null; ui.openFolder(item.id) })
-            if (item.type == "stack") add(Triple("layers_clear", "Unstack") {
-                val i = (ui.stackPage[item.id] ?: 0).coerceIn(0, item.apps.lastIndex)
-                st.unstack(item.id, item.apps[i])
-            })
-            if (item.isWidget) add(Triple("add", "Another widget") { ui.selected = null; ui.layer = Layer.Widgets })
-            add(Triple("delete", "Remove") { ui.selected = null; st.removeItem(item.id) })
-        }
-        Row(Modifier.fillMaxWidth().height(46.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
-            actions.forEachIndexed { i, (g, t, go) ->
-                ActPiece(g, t, gridEnds(i, actions.size, actions.size, first = false), Modifier.weight(1f).fillMaxHeight(), danger = g == "delete", onClick = go)
-            }
-        }
-    }
-}
-
-/** What a home item is called, for its card in edit mode and while it's dragged. */
+/** What a home item is called, under the page in edit mode and while it's dragged. */
 fun itemName(st: HomeState, ctx: android.content.Context, item: HomeItem): String = when (item.type) {
     "app" -> st.app(item.app)?.label ?: "App"
     "folder" -> item.name.ifBlank { "Folder" }
@@ -647,7 +610,7 @@ fun itemGlyph(item: HomeItem): String = when (item.type) {
     "folder" -> "folder"
     "shortcut" -> "shortcut"
     "stack" -> "layers"
-    "nwidget" -> when (item.kind) { "clock" -> "schedule"; "calendar" -> "calendar_month"; "player" -> "music_note"; "greeting" -> "waving_hand"; "jump" -> "history"; "photos" -> "photo_library"; else -> "widgets" }
+    "nwidget" -> when (item.kind) { "clock" -> "schedule"; "calendar" -> "calendar_month"; "player" -> "music_note"; "greeting" -> "waving_hand"; "jump" -> "history"; "photos" -> "photo_library"; "next" -> "event"; else -> "widgets" }
     else -> "widgets"
 }
 
@@ -702,24 +665,21 @@ private fun Ghost(st: HomeState, ui: Ui) {
     val hDp = if (span != null) minOf(ui.cellHdp * span.h, 118f).coerceAtLeast(84f).dp else 60.dp
     val wPx = with(density) { wDp.toPx() }
     val hPx = with(density) { hDp.toPx() }
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(PIECE_R)
     Box(
         Modifier
             .offset { IntOffset((ui.dragPos.x - wPx / 2).roundToInt(), (ui.dragPos.y - hPx / 2).roundToInt()) }
             .size(wDp, hDp)
-            .scale(1.04f),
+            .scale(1.04f * ui.pageK),
         contentAlignment = Alignment.Center,
     ) {
         when {
             span != null -> Row(
-                Modifier.fillMaxSize().shadow(18.dp, shape).panel(st, shape).padding(8.dp),
+                Modifier.fillMaxSize().shadow(18.dp, shape).panel(st, shape).padding(horizontal = 22.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier.fillMaxHeight().aspectRatio(1f).flat(RoundedCornerShape(16.dp), Tone.Lit),
-                    contentAlignment = Alignment.Center,
-                ) { Glyph(itemGlyph(span), size = 28.dp, color = pal.acc) }
-                Spacer(Modifier.width(14.dp))
+                Glyph(itemGlyph(span), size = 28.dp, color = pal.acc)
+                Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Lbl(itemName(st, ctx, span), size = 16.sp, weight = FontWeight.SemiBold)
                     Lbl("${span.w} × ${span.h}", size = 13.sp, color = pal.sub)
@@ -737,11 +697,11 @@ private fun Ghost(st: HomeState, ui: Ui) {
 private fun GlassNote(st: HomeState, ui: Ui, modifier: Modifier) {
     val pal = LocalPal.current
     Row(
-        modifier.height(64.dp).panel(st).padding(horizontal = 14.dp),
+        modifier.height(BAR_H).panel(st, CircleShape).padding(start = 22.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Disc("wallpaper", false, 38.dp)
-        Spacer(Modifier.width(12.dp))
+        Glyph("wallpaper", size = 24.dp, color = pal.acc)
+        Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Lbl("New wallpaper", size = 15.sp, weight = FontWeight.SemiBold)
             Lbl("Pick it here to frost the glass", size = 12.sp, color = pal.sub)
@@ -808,19 +768,4 @@ fun greeting(now: LocalDateTime, name: String): String {
         else -> "Good evening"
     }
     return if (name.isBlank()) part else "$part, $name"
-}
-
-fun ago(t: Long): String {
-    val m = (System.currentTimeMillis() - t) / 60_000
-    return when {
-        m < 1 -> "now"
-        m < 60 -> "${m}m"
-        m < 60 * 24 -> "${m / 60}h"
-        else -> "${m / 1440}d"
-    }
-}
-
-fun mmss(ms: Long): String {
-    val s = (ms / 1000).coerceAtLeast(0)
-    return "%d:%02d".format(s / 60, s % 60)
 }

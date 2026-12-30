@@ -1,5 +1,11 @@
 package dev.ninomae.home
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.input.pointer.pointerInput
@@ -10,10 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -28,8 +31,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -159,27 +160,6 @@ fun AppIcon(app: AppEntry?, size: Dp, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun PairIcon(a: AppEntry?, b: AppEntry?, size: Dp, modifier: Modifier = Modifier) {
-    Box(modifier.size(size).clip(iconShape(size)).background(LocalPal.current.l5)) {
-        AppIcon(a, size * 0.52f, Modifier.offset(size * 0.1f, size * 0.1f))
-        AppIcon(b, size * 0.52f, Modifier.offset(size * 0.38f, size * 0.38f))
-    }
-}
-
-@Composable
-fun Cover(art: ImageBitmap?, size: Dp, modifier: Modifier = Modifier) {
-    val pal = LocalPal.current
-    val shape = RoundedCornerShape(size * 0.22f)
-    if (art != null) {
-        Image(art, null, modifier.size(size).clip(shape), contentScale = ContentScale.Crop)
-    } else {
-        Box(modifier.size(size).clip(shape).background(pal.l5), contentAlignment = Alignment.Center) {
-            Glyph("music_note", size = size * 0.5f, color = pal.sub)
-        }
-    }
-}
-
-@Composable
 fun IconButton(name: String, size: Dp = 32.dp, color: Color = LocalPal.current.sub, onClick: () -> Unit) {
     Box(
         Modifier.size(size).clip(RoundedCornerShape(Rad.segment)).clickable(onClick = onClick),
@@ -199,15 +179,6 @@ fun Toggle(on: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** A tick: solid when [on], an empty disc when not. */
-@Composable
-fun Tick(on: Boolean) {
-    val pal = LocalPal.current
-    Box(Modifier.size(22.dp).clip(CircleShape).background(if (on) pal.acc else pal.fg.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-        if (on) Glyph("check", size = 15.dp, color = pal.ink)
-    }
-}
-
 /** A line to type in, with [hint] while it's empty. */
 @Composable
 fun TextLine(text: String, hint: String, modifier: Modifier, size: TextUnit = 15.sp, onChange: (String) -> Unit) {
@@ -219,28 +190,6 @@ fun TextLine(text: String, hint: String, modifier: Modifier, size: TextUnit = 15
         decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (text.isEmpty()) Lbl(hint, size = size, color = pal.sub); inner() } },
     )
 }
-
-/** A piece with a symbol and a word side by side, filling the width it's given. */
-@Composable
-fun ActPiece(glyph: String, word: String, shape: Shape, modifier: Modifier, tone: Tone = Tone.Plain, danger: Boolean = false, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    Row(modifier.flat(shape, tone).clickable(onClick = onClick).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Glyph(glyph, size = 19.dp, color = if (danger) DangerRed else if (tone == Tone.Solid) pal.ink else pal.acc)
-        Spacer(Modifier.width(11.dp))
-        Lbl(word, size = 13.5.sp, color = if (danger) DangerRed else if (tone == Tone.Solid) pal.ink else pal.fg, weight = FontWeight.Medium)
-    }
-}
-
-/** Where [m] is in its song, updated once a second while it plays. */
-@Composable
-fun rememberPosition(m: MediaNow): androidx.compose.runtime.State<Long> =
-    androidx.compose.runtime.produceState(m.positionNow(), m) {
-        while (true) {
-            value = m.positionNow()
-            if (!m.playing) break
-            kotlinx.coroutines.delay(1000)
-        }
-    }
 
 /** Press or drag across it to set a value from 0 (left) to 1 (right). */
 fun Modifier.slideToSet(onChange: (Float) -> Unit): Modifier = composed {
@@ -259,4 +208,20 @@ private fun Modifier.slideToSetRaw(onChange: (Float) -> Unit): Modifier = pointe
             }
         }
     }
+}
+
+/** Squeeze a little while pressed. */
+fun Modifier.pressScale(amount: Float = 0.94f): Modifier = composed {
+    var pressed by remember { mutableStateOf(false) }
+    val s by animateFloatAsState(if (pressed) amount else 1f, spring(dampingRatio = 0.6f, stiffness = 900f), label = "press")
+    this
+        .graphicsLayer { scaleX = s; scaleY = s }
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    pressed = e.changes.any { it.pressed }
+                }
+            }
+        }
 }

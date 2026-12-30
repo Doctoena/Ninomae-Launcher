@@ -21,7 +21,7 @@ dark glass, bare icons, and colours taken from your wallpaper.
 
 The time, the next hours of weather and what's next hang from the top of the first page. Folders open as a small panel right where they are.
 
-<sub>Swipe down on the clock for the controls</sub>
+<sub>Pull the clock down for your week, and further for the month</sub>
 
 <br clear="both">
 <br>
@@ -86,7 +86,7 @@ Colours come from the picture you pick, and every app gets a matching icon, even
 
 Search them by name, swipe through them as cards and pick a size. On the home screen, drop one on another to stack them.
 
-<sub>Hold an empty spot, then Widgets</sub>
+<sub>Hold an empty spot, then Add</sub>
 
 <br clear="both">
 
@@ -108,11 +108,12 @@ Search them by name, swipe through them as cards and pick a size. On the home sc
 | Do this | To get |
 |---|---|
 | Swipe up | The app drawer, with the keyboard ready |
-| Swipe down | The controls, Samsung's panel or nothing, chosen per screen |
+| Swipe down | Android's notification panel, or nothing, chosen per screen |
+| Pull the clock down | Your week, then the whole month |
 | Swipe right from the first page | The widgets page |
 | Slide up along the edge | The edge sidebar |
 | Hold an app | Its shortcuts and actions |
-| Hold an empty spot | Editing: move, resize, add widgets |
+| Hold an empty spot | Editing: move, resize, add apps, widgets and folders |
 | Drop an app on another | A folder |
 | Double-tap an empty spot | Lock the screen, if you turn it on |
 
@@ -136,18 +137,16 @@ Search them by name, swipe through them as cards and pick a size. On the home sc
 
 A foldable's cover screen gets the phone layout, and the big inner screen a desktop one. Each keeps its own grid, pages and settings, and opening or closing the phone puts you back on the page you were on. Made on a Galaxy Z Fold 7.
 
-- **A bar** across the top, split around the camera: app pairs, the player, your phone's status and the clock.
+- **A clock drawer** across the top with the time, the weather and what's next. Pull it down for the month and your days.
 - **A wider dock**, with your recent apps after the pinned ones.
-- **A control deck** pulled down from the top: toggles, the player, brightness, volume, and notifications by app.
 
 ## Access it asks for
 
 | Access | What it's for |
 |---|---|
 | Home app | Being your home screen, and showing apps' own shortcuts |
-| Notifications | The player, notifications and the marks on icons |
-| Accessibility | Split screen and pairs, locking, screenshots, the power menu |
-| Change system settings | Brightness and auto-rotate |
+| Notifications | The player and the marks on icons |
+| Accessibility | Split screen and pairs, locking, opening the notification panel |
 
 Contacts, calendar, files and location are only asked for when you turn on something that uses them. Weather comes from [Open-Meteo](https://open-meteo.com) with your rough location, and is off until you switch it on.
 

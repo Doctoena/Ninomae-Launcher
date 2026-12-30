@@ -55,7 +55,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -75,7 +74,6 @@ private val CATS = listOf(
     Category("photos", "photo_library", "Photos"),
     Category("search", "search", "Search"),
     Category("glance", "event", "At a glance"),
-    Category("bar", "smartphone", "Status bar"),
     Category("hidden", "visibility_off", "Hidden apps"),
     Category("access", "verified_user", "Access"),
     Category("backup", "backup", "Backup"),
@@ -100,7 +98,7 @@ private val INDEX = listOf(
     Entry("home", "history", "Recent apps in the dock", "dock recents"),
     Entry("home", "lock", "Lock the layout", "lock"),
     Entry("home", "edit", "Edit the home screen", "widgets move"),
-    Entry("gestures", "swipe_down", "Swipe down", "controls notifications panel deck"),
+    Entry("gestures", "swipe_down", "Swipe down", "samsung notifications panel quick settings"),
     Entry("gestures", "swipe_up", "Swipe up", "drawer all apps"),
     Entry("gestures", "touch_app", "Double-tap to lock", "lock screen off"),
     Entry("edge", "view_sidebar", "Edge sidebar", "side edge slide shortcuts favourites rail"),
@@ -114,7 +112,6 @@ private val INDEX = listOf(
     Entry("search", "settings", "Android settings in search", "wifi battery"),
     Entry("glance", "event", "Next event", "calendar"),
     Entry("glance", "partly_cloudy_day", "Weather", "temperature location"),
-    Entry("bar", "smartphone", "Status bar", "cover inner samsung ninomae bar"),
     Entry("hidden", "visibility_off", "Hidden apps", "hide show"),
     Entry("access", "verified_user", "Access", "permissions home app notification accessibility"),
     Entry("backup", "backup", "Backup", "save restore export import"),
@@ -207,7 +204,7 @@ private fun stateOf(st: HomeState, page: String, compact: Boolean): Pair<String,
             else -> swatches.firstOrNull { it.first == st.swatch }?.second ?: "Your colour"
         } to false
         "home" -> (if (compact) "${GridSize.coverCols} × ${GridSize.coverRows}" else "${GridSize.innerCols} × ${GridSize.innerRows}") to false
-        "gestures" -> list("drawer" to true, "controls" to ((if (compact) st.swipeDown else st.swipeDownInner) == 0), "lock" to st.doubleTapLock) to false
+        "gestures" -> list("drawer" to true, "notifications" to (if (compact) st.swipeDown else st.swipeDownInner), "lock" to st.doubleTapLock) to false
         "edge" -> (if (!st.edgeOn) "Off" else (if (st.edgeRight) "Right" else "Left") + " · " + st.edgeList().size.let { if (it == 1) "1 app" else "$it apps" }) to false
         "photos" -> (if (!Photos.configured(st)) "Not connected" else PHOTO_MODES[st.immichMode.coerceIn(0, 2)]) to false
         "search" -> list(
@@ -215,9 +212,8 @@ private fun stateOf(st: HomeState, page: String, compact: Boolean): Pair<String,
             "events" to (st.searchCalendar && Search.canReadCalendar(ctx)), "files" to (st.searchFiles && Search.canReadFiles()),
         ) to false
         "glance" -> list("calendar" to st.glanceCalendar, "weather" to st.glanceWeather) to false
-        "bar" -> (if (if (compact) st.barCover else st.barInner) "Ninomae" else "Samsung") to false
         "hidden" -> (if (st.hidden.isEmpty()) "None" else "${st.hidden.size}") to false
-        "access" -> listOf(st.isDefaultHome, st.notifAccess, st.a11yOn, st.canWrite).count { !it }.let { if (it == 0) "All on" to false else "$it off" to true }
+        "access" -> listOf(st.isDefaultHome, st.notifAccess, st.a11yOn).count { !it }.let { if (it == 0) "All on" to false else "$it off" to true }
         else -> "" to false
     }
 }
@@ -260,7 +256,6 @@ private fun Page(st: HomeState, ui: Ui, p: String, back: () -> Unit) {
             "home" -> GridPreview(st)
             "glance" -> GlancePreview(st)
             "edge" -> EdgePreview(st)
-            "bar" -> BarPreview(st)
             // Only once there's a picture to show.
             "photos" -> if (Photos.configured(st) && Photos.photos.isNotEmpty())
                 PhotoWidget(st, ui, Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(PREVIEW_H + 40.dp).untouched())
@@ -272,9 +267,8 @@ private fun Page(st: HomeState, ui: Ui, p: String, back: () -> Unit) {
                 "edge" -> EdgePage(st)
                 "photos" -> PhotosPage(st)
                 "gestures" -> {
-                    Titled("Swipe down on the cover") { Choice(listOf("Controls", "Samsung", "Off"), st.swipeDown) { st.updateSwipeDown(true, it) } }
-                    Titled("Swipe down on the inner screen") { Choice(listOf("Controls", "Samsung", "Off"), st.swipeDownInner) { st.updateSwipeDown(false, it) } }
-                    Spacer(Modifier.height(8.dp))
+                    Switch("swipe_down", "Swipe down on the cover", st.swipeDown, "Opens the notification panel, uses accessibility") { st.updateSwipeDown(true, !st.swipeDown) }
+                    Switch("swipe_down", "Swipe down on the inner screen", st.swipeDownInner, "The same, unfolded") { st.updateSwipeDown(false, !st.swipeDownInner) }
                     Line("swipe_up", "Swipe up") { Value("All apps") }
                     Switch("touch_app", "Double-tap to lock", st.doubleTapLock, "Uses accessibility") { st.updateDoubleTapLock(!st.doubleTapLock) }
                 }
@@ -294,11 +288,6 @@ private fun Page(st: HomeState, ui: Ui, p: String, back: () -> Unit) {
                         if (on && !Glance.has(ctx, Manifest.permission.ACCESS_COARSE_LOCATION)) ui.askPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION))
                     }
                 }
-                "bar" -> {
-                    Titled("Cover screen") { Choice(listOf("Ninomae", "Samsung"), if (st.barCover) 0 else 1) { st.updateBar(true, it == 0) } }
-                    Titled("Inner screen") { Choice(listOf("Ninomae", "Samsung"), if (st.barInner) 0 else 1) { st.updateBar(false, it == 0) } }
-                    Note("On the inner screen Ninomae's bar holds your pairs and the player.")
-                }
                 "hidden" -> {
                     val hidden = st.hidden.mapNotNull { st.app(it) }
                     if (hidden.isEmpty()) Note("Nothing hidden. Hold an app and pick Hide to keep it out of the drawer and search.")
@@ -306,9 +295,8 @@ private fun Page(st: HomeState, ui: Ui, p: String, back: () -> Unit) {
                 }
                 "access" -> {
                     Access("home", "Home app", "Needed for app shortcuts", st.isDefaultHome) { Actions.homeSettings(ctx) }
-                    Access("notifications", "Notification access", "Notifications, dots and the player", st.notifAccess) { Actions.openListenerSettings(ctx) }
-                    Access("splitscreen_left", "Accessibility", "Split screen, pairs, lock, screenshot, power menu", st.a11yOn) { Actions.openAccessibility(ctx) }
-                    Access("brightness_6", "Change system settings", "Brightness and auto-rotate", st.canWrite) { Actions.openWriteSettings(ctx) }
+                    Access("notifications", "Notification access", "Notification dots and the player", st.notifAccess) { Actions.openListenerSettings(ctx) }
+                    Access("splitscreen_left", "Accessibility", "Split screen, pairs, lock, notification panel", st.a11yOn) { Actions.openAccessibility(ctx) }
                 }
                 "backup" -> {
                     Act("save", "Save a backup", "Your layout, dock, pairs, folders and settings, as a file", "Save") { ui.backup() }
@@ -407,7 +395,7 @@ private fun HomePage(st: HomeState, ui: Ui) {
     GridLine("Cover", 4..5, GridSize.coverCols, 5..7, GridSize.coverRows) { c, r -> st.updateGrid(1, c, r) }
     GridLine("Inner", 6..9, GridSize.innerCols, 4..6, GridSize.innerRows) { c, r -> st.updateGrid(0, c, r) }
     Spacer(Modifier.height(6.dp))
-    Switch("schedule", "Clock drawer", st.clockDrawer, "On the cover") { st.updateClockDrawer(!st.clockDrawer) }
+    Switch("schedule", "Clock drawer", st.clockDrawer, "At the top of your first page") { st.updateClockDrawer(!st.clockDrawer) }
     Switch("label", "App names", st.labels) { st.updateLabels(!st.labels) }
     Switch("circle_notifications", "Notification dots", st.dots) { st.updateDots(!st.dots) }
     Switch("view_agenda", "Widgets page", st.feedOn, "Left of your first page, hold it to edit") { st.updateFeedOn(!st.feedOn) }
@@ -577,7 +565,7 @@ private fun Modifier.shrunk(k: Float): Modifier = layout { m, c ->
 /** The clock and your dock, in the colours, icons and glass picked below. */
 @Composable
 private fun LookPreview(st: HomeState) = Preview(st) {
-    Box(Modifier.align(Alignment.TopCenter).shrunk(0.86f).fillMaxWidth().edgeGlass(st, fromTop = true)) { ClockBody(showDate = true, brief = true) }
+    Box(Modifier.align(Alignment.TopCenter).shrunk(0.86f).fillMaxWidth().edgeGlass(st)) { ClockBody(brief = true) }
     MiniDock(st, 48.dp, 4, Modifier.align(Alignment.BottomCenter))
 }
 
@@ -607,7 +595,7 @@ private fun GridPreview(st: HomeState) = Preview(st) {
 /** Your own clock drawer, with the parts that are on. */
 @Composable
 private fun GlancePreview(st: HomeState) = Preview(st) {
-    Box(Modifier.align(Alignment.TopCenter).shrunk(0.7f).width(411.dp).edgeGlass(st, fromTop = true)) { ClockBody(showDate = true) }
+    Box(Modifier.align(Alignment.TopCenter).shrunk(0.7f).width(411.dp).edgeGlass(st)) { ClockBody() }
 }
 
 /** The sidebar on its side with its first apps, and the slide that opens it. Faint while it's off. */
@@ -625,46 +613,11 @@ private fun EdgePreview(st: HomeState) = Preview(st) {
             }
         }
         if (right) finger()
-        Column(Modifier.shrunk(0.68f).width(70.dp).sideGlass(st, right).padding(vertical = FLARE + 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.padding(horizontal = EDGE_GAP).shrunk(0.68f).width(EDGE_W).frosted(st, RoundedCornerShape(EDGE_W / 2), wash = 0.80f, edge = 0.09f).padding(vertical = EDGE_PAD), horizontalAlignment = Alignment.CenterHorizontally) {
             if (apps.isEmpty()) Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) { Glyph("add", size = 26.dp, color = LocalPal.current.sub) }
-            apps.forEach { Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) { PieceIcon(it, 34.dp) } }
+            apps.forEach { Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) { Logo(it, 30.dp) } }
         }
         if (!right) finger()
-    }
-}
-
-/** The top of each screen, with the bar it's set to. */
-@Composable
-private fun BarPreview(st: HomeState) {
-    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        BarStrip(st, "Cover", st.barCover)
-        BarStrip(st, "Inner", st.barInner)
-    }
-}
-
-@Composable
-private fun BarStrip(st: HomeState, screen: String, own: Boolean) {
-    val pic = st.wallPreview ?: st.glass
-    val shape = RoundedCornerShape(24.dp)
-    val now = rememberNow()
-    Box(Modifier.fillMaxWidth().height(84.dp).clip(shape).background(LocalPal.current.l0).untouched()) {
-        if (pic != null) Image(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.1f), filterQuality = FilterQuality.High)
-        Row(
-            Modifier.fillMaxWidth().height(40.dp).then(if (own) Modifier.edgeGlass(st, fromTop = true, r = { 0.dp }) else Modifier).padding(horizontal = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Lbl(if (own) now.format(DateTimeFormatter.ofPattern("EEE d MMM")) else clockText(now), Modifier.weight(1f), size = 14.sp, color = if (own) LocalPal.current.fg else Color.White, weight = FontWeight.SemiBold)
-            if (own) PhoneState(Modifier)
-            else {
-                Glyph("wifi", size = 16.dp, color = Color.White)
-                Spacer(Modifier.width(6.dp))
-                Lbl("${Status.battery}%", size = 13.sp, color = Color.White, weight = FontWeight.SemiBold)
-            }
-        }
-        Box(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 9.dp).frosted(st, CircleShape, wash = 0.78f, edge = 0.09f).padding(horizontal = 11.dp, vertical = 4.dp)) {
-            Lbl(screen, size = 12.sp, weight = FontWeight.Medium)
-        }
-        Box(Modifier.fillMaxSize().border(1.dp, Color.White.copy(alpha = 0.12f), shape))
     }
 }
 

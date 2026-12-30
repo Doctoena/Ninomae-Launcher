@@ -3,7 +3,10 @@ package dev.ninomae.home
 import android.content.SharedPreferences
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,7 +15,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,84 +70,66 @@ fun HomeState.toggleTag(id: String, app: String) = saveTags(
 fun TagsPanel(st: HomeState, ui: Ui, modifier: Modifier) {
     val pal = LocalPal.current
     val app = st.app(ui.tagApp) ?: return
-    var name by remember(ui.openCount) { mutableStateOf("") }
-    fun add() { if (name.isNotBlank()) { st.newTag(name.trim(), apps = listOf(app.key)); name = "" } }
-    Column(modifier.panel(st).holdTaps().padding(8.dp), verticalArrangement = Arrangement.spacedBy(GAP)) {
-        PanelHead("Tags", "${app.label} shows under each one in the drawer") { PieceIcon(app, 34.dp) }
-        // Two across, the last one on its own if there's one left over.
-        st.tags.chunked(2).forEach { line ->
-            Row(Modifier.fillMaxWidth().height(46.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
-                line.forEach { t ->
-                    val on = app.key in t.apps
-                    Row(
-                        Modifier.weight(1f).fillMaxHeight().flat(RoundedCornerShape(INNER), if (on) Tone.Lit else Tone.Plain).clickable { st.toggleTag(t.id, app.key) }.padding(horizontal = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Glyph(t.glyph, size = 19.dp, color = pal.acc, fill = on)
-                        Spacer(Modifier.width(11.dp))
-                        Lbl(t.name, Modifier.weight(1f), weight = FontWeight.Medium)
-                        Tick(on)
-                    }
+    var name by remember(ui.openCount) { mutableStateOf(TextFieldValue()) }
+    val scroll = rememberScrollState()
+    fun add() { st.newTag(name.text.trim(), apps = listOf(app.key)); name = TextFieldValue() }
+    Column(modifier.float(st).holdTaps().padding(top = 10.dp, bottom = 12.dp)) {
+        PanelTitle("Tags", app) { PanelWord("Done") { ui.back() } }
+        // A few show at once, more of them scroll.
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 290.dp).then(if (scroll.maxValue > 0) Modifier.fadeEnds() else Modifier).verticalScroll(scroll).padding(vertical = 4.dp)) {
+            if (st.tags.isEmpty()) Lbl("Tags are tabs in the app drawer. Name your first one.", Modifier.padding(horizontal = 26.dp, vertical = 10.dp), size = 14.sp, color = pal.sub, maxLines = 2)
+            st.tags.forEach { t ->
+                val on = app.key in t.apps
+                Row(
+                    Modifier.fillMaxWidth().height(46.dp).clickable(interactionSource = null, indication = null) { st.toggleTag(t.id, app.key) }.padding(horizontal = 26.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Glyph(t.glyph, size = 23.dp, color = pal.acc)
+                    Spacer(Modifier.width(19.dp))
+                    Lbl(t.name, Modifier.weight(1f), size = 16.sp, weight = FontWeight.Medium)
+                    Glyph(if (on) "check_circle" else "radio_button_unchecked", size = 24.dp, color = if (on) pal.acc else pal.fg.copy(alpha = 0.3f))
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().height(54.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
-            NamePiece(name, if (st.tags.isEmpty()) "Name your first tag" else "New tag", corners(INNER, INNER, INNER, OUTER), Modifier.weight(1f).fillMaxHeight()) { name = it }
-            IconPiece(if (name.isNotBlank()) "add" else "check", corners(INNER, INNER, OUTER, INNER), Modifier.width(62.dp).fillMaxHeight(), Tone.Solid, 24.dp) {
-                if (name.isNotBlank()) add() else ui.back()
-            }
-        }
+        NameField(st, name, "New tag", 24, "add", name.text.isNotBlank(), Modifier.padding(top = 6.dp), lead = { Glyph("sell", size = 22.dp, color = pal.acc) }, onDone = { add() }) { name = it }
     }
 }
 
 /** Rename a tag, pick its symbol, or delete it. */
 @Composable
 fun TagEditPanel(st: HomeState, ui: Ui, modifier: Modifier) {
+    val pal = LocalPal.current
     val tag = st.tags.firstOrNull { it.id == ui.tagId } ?: return
-    var name by remember(ui.openCount) { mutableStateOf(tag.name) }
+    // Kept as it was while the panel fades out.
+    val fresh = remember(ui.openCount) { ui.tagFresh }
+    var name by remember(ui.openCount) { mutableStateOf(TextFieldValue(tag.name, if (fresh) TextRange(0, tag.name.length) else TextRange(tag.name.length))) }
     var glyph by remember(ui.openCount) { mutableStateOf(tag.glyph) }
-    Column(modifier.panel(st).holdTaps().padding(8.dp), verticalArrangement = Arrangement.spacedBy(GAP)) {
-        val apps = if (tag.apps.size == 1) "1 app" else "${tag.apps.size} apps"
-        PanelHead(if (ui.tagFresh) "New tag" else "Edit tag", apps) { Disc(glyph, true, 38.dp) }
-        NamePiece(name, "Name", RoundedCornerShape(INNER), Modifier.fillMaxWidth().height(50.dp)) { name = it }
+    Column(modifier.float(st).holdTaps().padding(vertical = 10.dp)) {
+        PanelTitle(if (fresh) "New tag" else "Edit tag") {
+            if (fresh) PanelWord("Cancel") { ui.back() } else PanelWord("Delete", DangerRed) { st.deleteTag(tag.id); ui.back() }
+        }
+        NameField(
+            st, name, "Name", 24, "check", name.text.isNotBlank(), Modifier.padding(top = 2.dp, bottom = 12.dp), focus = fresh,
+            lead = { Glyph(glyph, size = 23.dp, color = pal.acc) },
+            onDone = { ui.tagFresh = false; st.editTag(tag.id, name.text.trim(), glyph); ui.back() },
+        ) { name = it }
         // The symbols, eight across.
         TAG_GLYPHS.chunked(8).forEach { row ->
-            Row(Modifier.fillMaxWidth().height(42.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
-                row.forEach { g -> IconPiece(g, RoundedCornerShape(INNER), Modifier.weight(1f).fillMaxHeight(), if (g == glyph) Tone.Solid else Tone.Plain) { glyph = g } }
+            Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 12.dp)) {
+                row.forEach { g ->
+                    val on = g == glyph
+                    Box(Modifier.weight(1f).fillMaxHeight().clickable(interactionSource = null, indication = null) { glyph = g }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(41.dp).clip(CircleShape).background(if (on) pal.acc else Color.Transparent), contentAlignment = Alignment.Center) {
+                            Glyph(g, size = 22.dp, color = if (on) pal.ink else pal.sub)
+                        }
+                    }
+                }
             }
         }
-        Row(Modifier.fillMaxWidth().height(50.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
-            if (!ui.tagFresh) WordEnd("Delete", corners(INNER, INNER, INNER, OUTER), color = DangerRed) { st.deleteTag(tag.id); ui.back() }
-            WordEnd("Cancel", corners(INNER, INNER, INNER, if (ui.tagFresh) OUTER else INNER)) { if (ui.tagFresh) st.deleteTag(tag.id); ui.back() }
-            WordEnd("Save", corners(INNER, INNER, OUTER, INNER), Tone.Solid) { st.editTag(tag.id, name.trim(), glyph); ui.back() }
+        if (!fresh) {
+            Spacer(Modifier.height(10.dp))
+            PanelLine()
+            Lbl(if (tag.apps.size == 1) "1 app" else "${tag.apps.size} apps", Modifier.padding(start = 26.dp, top = 13.dp, bottom = 6.dp), size = 14.sp, color = pal.sub)
         }
-    }
-}
-
-@Composable
-private fun PanelHead(title: String, sub: String, icon: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).flat(stackEnds(true, false)).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        icon()
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Lbl(title, size = 15.sp, weight = FontWeight.SemiBold)
-            Lbl(sub, size = 12.sp, color = LocalPal.current.sub, maxLines = 2)
-        }
-    }
-}
-
-/** A word on a piece, sharing its row evenly with the others. */
-@Composable
-private fun RowScope.WordEnd(word: String, shape: Shape, tone: Tone = Tone.Plain, color: Color? = null, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    Box(Modifier.weight(1f).fillMaxHeight().flat(shape, tone).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Lbl(word, color = color ?: if (tone == Tone.Solid) pal.ink else pal.fg, weight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun NamePiece(text: String, hint: String, shape: Shape, modifier: Modifier, onChange: (String) -> Unit) {
-    Box(modifier.flat(shape, Tone.Lit).padding(horizontal = 15.dp), contentAlignment = Alignment.CenterStart) {
-        TextLine(text, hint, Modifier.fillMaxWidth()) { onChange(it.take(24)) }
     }
 }

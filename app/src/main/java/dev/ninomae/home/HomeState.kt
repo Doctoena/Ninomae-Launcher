@@ -3,7 +3,6 @@ package dev.ninomae.home
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
@@ -46,7 +45,6 @@ data class AppEntry(
     val user: UserHandle,
     val icon: ImageBitmap,
     val tint: Color,
-    val isGame: Boolean,
     /** The app's monochrome layer, for themed icons. */
     val mono: ImageBitmap? = null,
     val installed: Long = 0,
@@ -108,6 +106,11 @@ class HomeState private constructor(private val ctx: Context) {
         private set
     var wallPreview by mutableStateOf(Glass.loadPreview(ctx))
         private set
+    /** The wallpaper as this screen shows it, sharp: only held in edit mode, where the pages are drawn smaller. */
+    var wall by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+        private set
+    suspend fun loadWall(screen: Int) { wall = Glass.loadWall(ctx, screen) }
+    fun dropWall() { wall = null }
     /** The main colour of the wallpaper set from Ninomae (0 = none), used when Android won't share one. */
     var wallSeed by mutableIntStateOf(prefs.getInt("wallSeed", 0))
         private set
@@ -152,11 +155,10 @@ class HomeState private constructor(private val ctx: Context) {
     }
     var dockRecentsOn by mutableStateOf(prefs.getBoolean("dockRecents", true))
         private set
-    /** 0 the deck, 1 Samsung's notification panel, 2 nothing. Until chosen, the cover follows its bar: ours → the deck. */
-    var swipeDown by mutableIntStateOf(prefs.getInt("swipeDownCover", if (prefs.getBoolean("barCover", false)) 0 else 1))
+    /** Swiping down on the wallpaper opens Android's notification panel, on the cover and on the inner screen. (Saved as 2 when it's off.) */
+    var swipeDown by mutableStateOf(prefs.getInt("swipeDownCover", 1) != 2)
         private set
-    /** Same choice for the inner screen. Cover: Samsung's panel by default; inner: the deck. */
-    var swipeDownInner by mutableIntStateOf(prefs.getInt("swipeDownInner2", 0))
+    var swipeDownInner by mutableStateOf(prefs.getInt("swipeDownInner2", 1) != 2)
         private set
     var doubleTapLock by mutableStateOf(prefs.getBoolean("doubleTapLock", true))
         private set
@@ -231,12 +233,7 @@ class HomeState private constructor(private val ctx: Context) {
         private set
     var swatch by mutableIntStateOf(prefs.getInt("swatch", 0xFF9B7BC0.toInt()))
         private set
-    /** Ninomae's bar (true) or Samsung's status bar, per screen. The cover is a phone, so Samsung's by default. */
-    var barCover by mutableStateOf(prefs.getBoolean("barCover", false))
-        private set
-    var barInner by mutableStateOf(prefs.getBoolean("barInner", true))
-        private set
-    /** The clock drawer hanging from the cover screen's bar: the time, the weather and what's next. */
+    /** The clock drawer hanging from the bar on the first page: the time, the weather and what's next. */
     var clockDrawer by mutableStateOf(prefs.getBoolean("clockDrawer", true))
         private set
     fun updateClockDrawer(v: Boolean) {
@@ -250,8 +247,6 @@ class HomeState private constructor(private val ctx: Context) {
     var notifAccess by mutableStateOf(false)
         private set
     var a11yOn by mutableStateOf(false)
-        private set
-    var canWrite by mutableStateOf(false)
         private set
     var isDefaultHome by mutableStateOf(false)
         private set
@@ -268,11 +263,9 @@ class HomeState private constructor(private val ctx: Context) {
     private val rendered = java.util.concurrent.ConcurrentHashMap<String, Rendered>()
 
     init {
-        // Once, when the drawers arrive: the bar and the clock are one shape on the cover, so the bar is ours there.
-        // Swiping down keeps doing what it did, and the layout from before is kept in case it's wanted back.
+        // Once, when the drawers arrive: the layout from before is kept in case it's wanted back.
         if (!prefs.getBoolean("edgeDrawers", false)) {
-            barCover = true
-            prefs.edit().putBoolean("edgeDrawers", true).putInt("swipeDownCover", swipeDown).putBoolean("barCover", true)
+            prefs.edit().putBoolean("edgeDrawers", true)
                 .putString("homeItemsBefore", prefs.getString("homeItems", null)).apply()
         }
         GridSize.innerCols = prefs.getInt("innerCols", 8)
@@ -371,7 +364,6 @@ class HomeState private constructor(private val ctx: Context) {
             user = user,
             icon = r.icon,
             tint = r.tint,
-            isGame = info.applicationInfo.category == ApplicationInfo.CATEGORY_GAME,
             mono = r.mono,
             installed = r.installed,
         )
@@ -582,26 +574,12 @@ class HomeState private constructor(private val ctx: Context) {
     }
 
     fun updateLabels(v: Boolean) { labels = v; prefs.edit().putBoolean("labels", v).apply() }
-    init {
-        // Once: a cover with our bar but swipe down still on Samsung's panel (the old default) gets the deck.
-        if (!prefs.getBoolean("swipeFollowsBar", false)) {
-            if (prefs.getBoolean("barCover", false) && swipeDown == 1) updateSwipeDown(true, 0)
-            prefs.edit().putBoolean("swipeFollowsBar", true).apply()
-        }
-    }
     fun updateDots(v: Boolean) { dots = v; prefs.edit().putBoolean("dots", v).apply() }
     fun updateDockRecents(v: Boolean) { dockRecentsOn = v; prefs.edit().putBoolean("dockRecents", v).apply() }
-    fun updateSwipeDown(cover: Boolean, v: Int) {
+    fun updateSwipeDown(cover: Boolean, v: Boolean) {
         if (cover) swipeDown = v else swipeDownInner = v
-        prefs.edit().putInt(if (cover) "swipeDownCover" else "swipeDownInner2", v).apply()
+        prefs.edit().putInt(if (cover) "swipeDownCover" else "swipeDownInner2", if (v) 1 else 2).apply()
     }
-    fun updateBar(cover: Boolean, own: Boolean) {
-        if (cover) barCover = own else barInner = own
-        prefs.edit().putBoolean(if (cover) "barCover" else "barInner", own).apply()
-        // With our bar, swipe down should open our deck; with Samsung's, Samsung's panel. "Off" stays off.
-        if ((if (cover) swipeDown else swipeDownInner) != 2) updateSwipeDown(cover, if (own) 0 else 1)
-    }
-
     fun updateGlance(calendar: Boolean, weather: Boolean) {
         glanceCalendar = calendar
         glanceWeather = weather
@@ -695,7 +673,6 @@ class HomeState private constructor(private val ctx: Context) {
         notifAccess = NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
         val a11y = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
         a11yOn = SplitService.instance != null || a11y.contains(ctx.packageName)
-        canWrite = Settings.System.canWrite(ctx)
         isDefaultHome = ctx.packageManager
             .resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)
             ?.activityInfo?.packageName == ctx.packageName

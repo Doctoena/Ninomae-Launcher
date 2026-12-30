@@ -1,5 +1,6 @@
 package dev.ninomae.home
 
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -31,7 +33,6 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -44,6 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -64,6 +68,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import java.time.format.DateTimeFormatter
 
+/** How far past the screen's sides the pager is laid out. */
+private val PAGER_MORE = 190.dp
+
 /** Pages of apps, folders and widgets between the bar and the dock. */
 @Composable
 fun HomeGrid(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
@@ -76,8 +83,7 @@ fun HomeGrid(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
     val pages = off + st.pageCount(screen) + if (dragging || ui.editing) 1 else 0
     val pager = rememberPagerState(initialPage = off, pageCount = { pages })
     val density = LocalDensity.current
-    val notes by NotifService.notes.collectAsState()
-    val badged = remember(notes) { notes.map { it.pkg }.toSet() }
+    val badged by NotifService.badged.collectAsState()
 
     SideEffect {
         ui.screen = screen
@@ -93,11 +99,8 @@ fun HomeGrid(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
         shownScreen = screen
         pager.scrollToPage((if (onFeed) 0 else pageOn[screen] ?: off).coerceIn(0, pages - 1))
     }
-    // The clock drawer on the cover follows the pages: out on the first one, tucked into the bar on the others.
-    SideEffect { ui.pager = pager }
-    LaunchedEffect(pager, off) {
-        androidx.compose.runtime.snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction - off }.collect { ui.pagePos = it }
-    }
+    // The clock drawer follows the pages: out on the first one, tucked away on the others.
+    SideEffect { ui.pager = pager; ui.pagerOff = off }
     LaunchedEffect(pager.currentPage, off) {
         if (shownScreen == screen) pageOn[screen] = pager.currentPage
         ui.page = pager.currentPage - off
@@ -112,13 +115,6 @@ fun HomeGrid(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
             lastOff[0] = off
         }
     }
-    // Edit mode's dots and outlines fade in and out rather than popping.
-    // Written straight into ui.editFade (read only in graphicsLayer), so the grid doesn't recompose every frame.
-    LaunchedEffect(ui.editing) {
-        androidx.compose.animation.core.animate(ui.editFade, if (ui.editing) 1f else 0f, animationSpec = androidx.compose.animation.core.tween(220)) { v, _ -> ui.editFade = v }
-    }
-    val dotsShown by remember { derivedStateOf { ui.editFade > 0.01f } }
-    LaunchedEffect(ui.editing) { if (!ui.editing) ui.selected = null }
     // The wallpaper stays centred on every page (the user doesn't want it spanning across pages).
     val view = androidx.compose.ui.platform.LocalView.current
     val ctx = LocalContext.current
@@ -160,48 +156,69 @@ fun HomeGrid(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
             val cw = maxWidth / cols
             val ch = maxHeight / rows
             SideEffect {
-                ui.cellW = with(density) { cw.toPx() }
-                ui.cellH = with(density) { ch.toPx() }
                 ui.cellWdp = cw.value
                 ui.cellHdp = ch.value
-                ui.heldPx = with(density) { ch.toPx() } * st.heldRows(screen, pager.currentPage - off)
+                ui.heldNow = st.heldRows(screen, pager.currentPage - off)
             }
-            HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = !dragging, beyondViewportPageCount = 1) { pagerPage ->
-                if (pagerPage < off) { FeedPage(st, ui); return@HorizontalPager }
+            // The pager reaches past the screen's sides, so in edit mode the pages next to this one show there with all that's on them.
+            HorizontalPager(
+                pager,
+                Modifier.fillMaxSize().layout { m, c ->
+                    val more = PAGER_MORE.roundToPx()
+                    val p = m.measure(c.copy(minWidth = c.maxWidth + more * 2, maxWidth = c.maxWidth + more * 2))
+                    layout(c.maxWidth, p.height) { p.place(-more, 0) }
+                },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = PAGER_MORE),
+                // The grid is 8 dp narrower than the page it's on.
+                pageSpacing = if (ui.editShown) (if (compact) PAGE_GAP_COVER else PAGE_GAP_INNER) + 8.dp else 0.dp,
+                userScrollEnabled = !dragging,
+            ) { pagerPage ->
                 val page = pagerPage - off
-                Box(Modifier.fillMaxSize().desktopGestures(st, ui)) {
-                    if (dotsShown) Box(Modifier.fillMaxSize().graphicsLayer { alpha = ui.editFade }) { EditDots(cols, rows, cw, ch, st.heldRows(screen, page)) }
+                val gridTop = ui.gridTopDp
+                val step = Modifier.fillMaxSize().graphicsLayer {
+                    val d = page - ui.pos
+                    val away = kotlin.math.abs(d).coerceAtMost(1f)
+                    val k = ui.neighbourK(d)
+                    scaleX = k; scaleY = k
+                    // Around the middle of the whole page, not just the grid's.
+                    transformOrigin = TransformOrigin(0.5f, (ui.screenHpx / 2 - gridTop * ui.dpPx) / size.height)
+                    alpha = 1f - away * maxOf(ui.addFade, (ui.settings * 5f).coerceAtMost(1f))
+                }
+                if (pagerPage < off) { Box(step) { FeedPage(st, ui) }; return@HorizontalPager }
+                val wall = remember(page) { { if (st.wall != null && ui.editShown) ui.cardRect(page) else null } }
+                androidx.compose.runtime.CompositionLocalProvider(LocalWallRect provides wall) { Box(step.desktopGestures(st, ui, page)) {
                     val items = st.home.filter { it.screen == screen && it.page == page && !st.underDrawer(it) }
                     if (!compact) SideStrips(st, items, cw, ch)
                     items.forEach { item ->
                         key(item.id) { ItemView(st, ui, item, cw, ch, badged) }
                     }
                     if (dragging && ui.page == page) DropHint(st, ui, cw, ch)
-                }
+                } }
             }
         }
-        Box(Modifier.fillMaxWidth().height(18.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(18.dp).graphicsLayer { alpha = ui.sharedAlpha }, contentAlignment = Alignment.Center) {
             if (pages > 1) PageDots(pages, pager.currentPage)
         }
     }
 }
 
-/** Empty desktop: swipe up for all apps, swipe down for the sidebar, double-tap to lock, hold to edit. */
-private fun Modifier.desktopGestures(st: HomeState, ui: Ui): Modifier = composed {
+/** Empty desktop: swipe up for all apps, swipe down for the notification panel, double-tap to lock, hold to edit. */
+private fun Modifier.desktopGestures(st: HomeState, ui: Ui, page: Int): Modifier = composed {
     val ctx = LocalContext.current
     this
         .pointerInput(Unit) {
             detectTapGestures(
                 onDoubleTap = { if (st.doubleTapLock && !ui.editing) Actions.global(ctx, AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) },
                 onLongPress = {
-                    if (st.locked) android.widget.Toast.makeText(ctx, "The home screen is locked. Unlock it in settings.", android.widget.Toast.LENGTH_SHORT).show()
+                    if (ui.editing) Unit
+                    else if (st.locked) android.widget.Toast.makeText(ctx, "The home screen is locked. Unlock it in settings.", android.widget.Toast.LENGTH_SHORT).show()
                     else ui.editing = true
                 },
-                onTap = { if (ui.editing) { if (ui.selected != null) ui.selected = null else ui.editing = false } },
+                onTap = { if (ui.editing) { if (page != ui.page) ui.jumpToPage = page else ui.editBack() } },
             )
         }
-        .pointerInput(Unit) {
-            // Swipe down pulls the deck, swipe up raises the sheet, both under the finger.
+        .then(if (ui.editing) Modifier else Modifier.pointerInput(Unit) {
+            // Swiping up raises the sheet under the finger, swiping down asks for the notification panel.
             val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
             var mode = 0
             detectVerticalDragGestures(
@@ -209,31 +226,25 @@ private fun Modifier.desktopGestures(st: HomeState, ui: Ui): Modifier = composed
                 onDragEnd = {
                     val v = vt.calculateVelocity().y
                     when (mode) {
-                        1 -> ui.settleDeck(v)
                         -1 -> ui.settleSheet(v)
-                        2 -> Actions.global(ctx, AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+                        1 -> Actions.global(ctx, AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
                     }
                     mode = 0
                 },
                 onDragCancel = {
-                    when (mode) { 1 -> ui.settleDeck(0f); -1 -> ui.settleSheet(0f) }
+                    if (mode == -1) ui.settleSheet(0f)
                     mode = 0
                 },
             ) { c, dy ->
                 vt.addPosition(c.uptimeMillis, c.position)
                 if (mode == 0) {
-                    mode = if (dy < 0) -1 else when (if (ui.screen == 1) st.swipeDown else st.swipeDownInner) { 0 -> 1; 1 -> 2; else -> 3 }
-                    if (mode == 1 || mode == -1) ui.gesturing = true
+                    mode = if (dy < 0) -1 else if (if (ui.screen == 1) st.swipeDown else st.swipeDownInner) 1 else 2
+                    if (mode == -1) ui.gesturing = true
                 }
-                val travel = ui.screenHpx * 0.5f
-                // The search drawer keeps up with the finger: it's most of the screen tall.
-                val rise = ui.screenHpx * 0.7f
-                when (mode) {
-                    1 -> ui.deck = (ui.deck + dy / travel).coerceIn(0f, 1f)
-                    -1 -> ui.sheet = (ui.sheet - dy / rise).coerceIn(0f, 1f)
-                }
+                // It keeps up with the finger: it's most of the screen tall.
+                if (mode == -1) ui.sheet = (ui.sheet - dy / (ui.screenHpx * 0.7f)).coerceIn(0f, 1f)
             }
-        }
+        })
 }
 
 @Composable
@@ -311,7 +322,6 @@ private fun ItemView(st: HomeState, ui: Ui, item: HomeItem, cw: Dp, ch: Dp, badg
 
 @Composable
 private fun HomeIcon(st: HomeState, label: String, badge: Boolean, modifier: Modifier, icon: @Composable () -> Unit) {
-    val pal = LocalPal.current
     Column(
         modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -343,7 +353,6 @@ private fun HomeIcon(st: HomeState, label: String, badge: Boolean, modifier: Mod
 
 @Composable
 fun FolderIcon(st: HomeState, item: HomeItem, size: Dp) {
-    val pal = LocalPal.current
     val shape = iconShape(size)
     val apps = item.apps.take(4).map { st.app(it) }
     // Two apps side by side, bigger; three or four in a 2 × 2, all centred on a square of dark glass.
@@ -365,20 +374,19 @@ fun FolderIcon(st: HomeState, item: HomeItem, size: Dp) {
 }
 
 /**
- * Edit mode on one item: a faint outline until you tap it; tapped, it lights up with handles on
- * its edges to drag to a new size, and the bottom bar turns into its card. Hold still drags it.
+ * Edit mode on one item: nothing to see until you tap it; tapped, it lights up with handles on
+ * its edges to drag to a new size, and the words under the page become its own. Hold still drags it.
  */
 @Composable
 private fun EditLayer(st: HomeState, ui: Ui, item: HomeItem, cw: Dp, ch: Dp, hold: (Offset) -> Unit) {
     val pal = LocalPal.current
     val sel = ui.selected == item.id
-    val other = ui.selected != null && !sel
     val shape = RoundedCornerShape(if (item.isWidget || item.type == "folder" && (item.w > 1 || item.h > 1)) DRAWER_R else OUTER)
     Box(
         Modifier.fillMaxSize()
             .then(
                 if (sel) Modifier.border(2.dp, pal.acc, shape).clip(shape).background(pal.acc.copy(alpha = 0.08f))
-                else Modifier.border(1.5.dp, Color.White.copy(alpha = if (other) 0.15f else 0.38f), shape),
+                else Modifier,
             )
             .holdable(onTap = { ui.selected = if (sel) null else item.id }, onHold = hold),
     )
@@ -445,18 +453,34 @@ private fun SideStrips(st: HomeState, items: List<HomeItem>, cw: Dp, ch: Dp) {
     }
 }
 
-/** Edit mode's grid: small dots where cells meet, instead of boxes over everything. */
+/** While something is moved: a few dots where there's room, brightest around the finger. */
 @Composable
-private fun EditDots(cols: Int, rows: Int, cw: Dp, ch: Dp, held: Int) {
-    for (x in 1 until cols) for (y in held + 1 until rows) {
-        Box(Modifier.offset(cw * x - 2.dp, ch * y - 2.dp).size(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.35f)))
+private fun FreeDots(st: HomeState, ui: Ui) {
+    val cols = gridCols(ui.screen)
+    val rows = gridRows(ui.screen)
+    val skip = ui.drag?.src?.item?.id
+    val free = remember(st.home, ui.screen, ui.page, skip, cols, rows) {
+        (0 until rows).flatMap { y -> (0 until cols).map { x -> x to y } }
+            .filter { (x, y) -> y >= st.heldRows(ui.screen, ui.page) && st.itemAt(ui.screen, ui.page, x, y, ignore = skip) == null }
     }
+    Box(
+        Modifier.fillMaxSize().drawBehind {
+            if (ui.cellW <= 0f) return@drawBehind
+            val fx = (ui.dragPos.x - ui.gridRect.left) / ui.cellW
+            val fy = (ui.dragPos.y - ui.gridRect.top) / ui.cellH
+            free.forEach { (x, y) ->
+                val near = 1f - kotlin.math.hypot(x + 0.5f - fx, y + 0.5f - fy) / 2.4f
+                if (near > 0f) drawCircle(Color.White, 3.dp.toPx(), Offset((x + 0.5f) * size.width / cols, (y + 0.5f) * size.height / rows), alpha = near.coerceAtMost(0.75f))
+            }
+        },
+    )
 }
 
 @Composable
 private fun DropHint(st: HomeState, ui: Ui, cw: Dp, ch: Dp) {
     val pal = LocalPal.current
     val src = ui.drag?.src ?: return
+    FreeDots(st, ui)
     val w = src.item?.w ?: 1
     val h = src.item?.h ?: 1
     val under = cellUnderFinger(ui) ?: return
@@ -466,8 +490,7 @@ private fun DropHint(st: HomeState, ui: Ui, cw: Dp, ch: Dp) {
     if (target != null && (stacking || (key != null && (target.type == "folder" || target.type == "app")))) {
         Box(
             Modifier.offset(cw * target.x, ch * target.y).size(cw * target.w, ch * target.h).padding(4.dp)
-                .clip(RoundedCornerShape(OUTER)).background(pal.acc.copy(alpha = 0.12f))
-                .border(2.dp, pal.acc, RoundedCornerShape(OUTER)),
+                .clip(RoundedCornerShape(OUTER)).background(pal.acc.copy(alpha = 0.34f)),
             contentAlignment = Alignment.Center,
         ) {
             if (stacking) Pill("Stack")
@@ -479,9 +502,9 @@ private fun DropHint(st: HomeState, ui: Ui, cw: Dp, ch: Dp) {
     val ox by animateDpAsState(cw * x, label = "hx")
     val oy by animateDpAsState(ch * y, label = "hy")
     Box(
-        Modifier.offset(ox, oy).size(cw * w, ch * h).padding(4.dp)
-            .clip(RoundedCornerShape(OUTER)).background(pal.acc.copy(alpha = 0.16f))
-            .border(1.5.dp, pal.acc.copy(alpha = 0.7f), RoundedCornerShape(OUTER)),
+        // One cell is taller than it's wide: a single icon gets a square around where it goes.
+        Modifier.offset { IntOffset(ox.roundToPx(), oy.roundToPx()) }.size(cw * w, ch * h).then(if (w == 1 && h == 1) Modifier.wrapContentSize().size(76.dp) else Modifier.padding(4.dp))
+            .clip(RoundedCornerShape(OUTER)).background(pal.acc.copy(alpha = 0.36f)),
     )
 }
 
@@ -498,32 +521,24 @@ private fun PageDots(count: Int, current: Int) {
 
 // ---------- Ninomae widgets ----------
 
-/** One of Ninomae's own widgets. [preview] is the widget picker's copy: it always shows something, even with nothing playing. */
+/** One of Ninomae's own widgets. [preview] is the widget picker's copy. */
 @Composable
 fun NinomaeWidget(st: HomeState, ui: Ui, kind: String, preview: Boolean = false) {
-    val pal = LocalPal.current
-    val ctx = LocalContext.current
-    val media by Media.now.collectAsState()
+    val piece = RoundedCornerShape(PIECE_R)
+    val bar = Modifier.fillMaxWidth().height(BAR_H).panel(st, CircleShape)
+    // A bar is less tall than a row: it sits in the middle of it.
+    @Composable
+    fun middle(content: @Composable () -> Unit) = Box(if (preview) Modifier else Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
     when (kind) {
-        "stack" -> Widgets(st, ui, Modifier.fillMaxWidth())
-        "greeting" -> Greeting(st, Modifier.fillMaxWidth().height(68.dp).panel(st, RoundedCornerShape(24.dp)).clickable { ui.toggle(Layer.Deck) })
-        "player" -> media?.let { Box(Modifier.panel(st).padding(8.dp)) { PlayerPieces(it, slim = true) } } ?: if (!ui.editing && !preview) Unit else Row(
-            Modifier.fillMaxWidth().height(84.dp).panel(st).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Cover(null, 50.dp)
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Lbl("Nothing playing", size = 15.sp, weight = FontWeight.SemiBold)
-                Lbl(if (st.notifAccess) "Play something and it shows here" else "Allow notification access in settings", size = 12.sp, color = pal.sub, maxLines = 2)
-            }
-        }
-        "jump" -> {
-            val items = jumpItems(st)
-            if (items.isEmpty()) Box(Modifier.fillMaxWidth().height(64.dp).panel(st, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
-                Lbl("Apps you open show up here", size = 13.sp, color = pal.sub)
-            } else Box(Modifier.panel(st).padding(8.dp)) { JumpBack(st, items, Modifier.height(74.dp)) }
-        }
+        "stack" -> middle { Widgets(st) }
+        "greeting" -> middle { Greeting(st, bar) }
+        "player" -> middle { PlayerBar(st, bar) }
+        "jump" -> middle { JumpBar(st, bar) }
         "clock" -> ClockSlab(st)
+        "next" -> BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val half = maxWidth < 260.dp
+            NextPieces(ui, half, Modifier.fillMaxWidth().then(if (half) Modifier.fillMaxHeight() else Modifier).panel(st, piece))
+        }
         "calendar" -> CalendarWidget(st, ui, Modifier.fillMaxSize())
         "photos" -> PhotoWidget(st, ui, Modifier.fillMaxSize())
     }
@@ -556,27 +571,26 @@ private fun WidgetStack(st: HomeState, ui: Ui, item: HomeItem, wDp: Float, hDp: 
 }
 
 /**
- * A folder stretched to 2 × 1: a panel with its name on a solid piece, joined to a piece holding its apps. When they don't all fit, the last spot says how many more.
+ * A folder stretched to 2 × 1: a bar like the dock with its name, a fine line, then its apps. When they don't all fit, the last spot says how many more.
  * Tap to open it, hold to move it.
  */
 @Composable
 private fun FolderPill(st: HomeState, ui: Ui, item: HomeItem, badged: Set<String>, hold: (Offset) -> Unit) {
     val pal = LocalPal.current
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val h = minOf(maxHeight, 60.dp)
-        val tabMax = maxWidth * 0.45f
-        val icon = h - 26.dp
-        val gap = 8.dp
+        val nameMax = maxWidth * 0.4f
+        val icon = 28.dp
+        val gap = 14.dp
         Row(
-            Modifier.fillMaxWidth().height(h).panel(st, RoundedCornerShape(24.dp))
-                .holdable(onTap = { if (!ui.editing) ui.openFolder(item.id) }, onHold = hold).padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(GAP),
+            Modifier.fillMaxWidth().height(minOf(maxHeight, BAR_H)).panel(st, CircleShape)
+                .holdable(onTap = { if (!ui.editing) ui.openFolder(item.id) }, onHold = hold).padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier.fillMaxHeight().widthIn(max = tabMax).flat(rowEnds(true, false, 18.dp), Tone.Solid).padding(horizontal = 13.dp),
-                contentAlignment = Alignment.Center,
-            ) { Lbl(item.name.ifBlank { "Folder" }, size = 13.5.sp, color = pal.ink, weight = FontWeight.SemiBold) }
-            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().flat(rowEnds(false, true, 18.dp)).padding(horizontal = 9.dp), contentAlignment = Alignment.CenterStart) {
+            Lbl(item.name.ifBlank { "Folder" }, Modifier.widthIn(max = nameMax), size = 14.5.sp, weight = FontWeight.SemiBold)
+            Spacer(Modifier.width(8.dp))
+            BarLine()
+            Spacer(Modifier.width(8.dp))
+            BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 val slots = ((maxWidth + gap) / (icon + gap)).toInt().coerceAtLeast(1)
                 val apps = item.apps
                 val shown = if (apps.size <= slots) apps else apps.take(slots - 1)
@@ -584,7 +598,7 @@ private fun FolderPill(st: HomeState, ui: Ui, item: HomeItem, badged: Set<String
                     shown.forEach { k ->
                         val app = st.app(k)
                         Box {
-                            if (app != null) PieceIcon(app, icon) else AppIcon(null, icon)
+                            if (app != null) Logo(app, icon) else AppIcon(null, icon)
                             if (st.dots && app != null && app.pkg in badged) NoteBar()
                         }
                     }
@@ -600,7 +614,7 @@ private fun FolderPill(st: HomeState, ui: Ui, item: HomeItem, badged: Set<String
 private fun BigFolder(st: HomeState, ui: Ui, item: HomeItem, badged: Set<String>, hold: (Offset) -> Unit) {
     val pal = LocalPal.current
     val ctx = LocalContext.current
-    Column(Modifier.fillMaxSize().panel(st).padding(8.dp)) {
+    Column(Modifier.fillMaxSize().panel(st, RoundedCornerShape(PIECE_R)).padding(10.dp)) {
         Row(
             Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(14.dp)).holdable(onTap = { if (!ui.editing) ui.openFolder(item.id) }, onHold = hold).padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -625,7 +639,7 @@ private fun BigFolder(st: HomeState, ui: Ui, item: HomeItem, badged: Set<String>
                                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                             ) {
                                 Box {
-                                    if (app != null) PieceIcon(app, 44.dp) else AppIcon(null, 44.dp)
+                                    if (app != null) Logo(app, 38.dp) else AppIcon(null, 38.dp)
                                     if (st.dots && app?.pkg in badged) NoteBar()
                                 }
                                 Spacer(Modifier.height(8.dp))
@@ -642,8 +656,8 @@ private fun BigFolder(st: HomeState, ui: Ui, item: HomeItem, badged: Set<String>
 
 /**
  * The clock as a widget: one panel. The time and date on the left; on the
- * right a little joined agenda of what's next: calendar event, alarm, weather. Anything missing drops
- * out, and with nothing to show the time has the slab to itself. No battery: the user doesn't want it.
+ * right plain lines of what's next: calendar event, alarm, weather. Anything missing drops
+ * out, and with nothing to show the time has the slab to itself.
  */
 @Composable
 private fun ClockSlab(st: HomeState) {
@@ -652,15 +666,22 @@ private fun ClockSlab(st: HomeState) {
     val now = rememberNow()
     val ev = Glance.event
     val w = Glance.weather
-    // Android shares the next alarm with any app; read it again each minute.
-    val alarm = remember(now.minute) {
-        ctx.getSystemService(android.app.AlarmManager::class.java)?.nextAlarmClock?.triggerTime
-    }
-    BoxWithConstraints(Modifier.fillMaxSize().panel(st)) {
+    val alarm = nextAlarm()
+    BoxWithConstraints(Modifier.fillMaxSize().panel(st, RoundedCornerShape(PIECE_R))) {
         val wide = maxWidth > 300.dp
         val agendaW = if (wide) 150.dp else 100.dp
         val lines = buildList {
-            if (ev != null) add(AgendaLine("event", ev.title, if (wide) ev.whenText else ev.whenText.substringBefore(' '), false) { Actions.calendar(ctx) })
+            if (ev != null) {
+                val begin = at(ev.begin)
+                val mins = java.time.Duration.between(now, begin).toMinutes()
+                val whenText = when {
+                    mins < 1 -> "now"
+                    mins < 60 -> if (wide) "in $mins min" else "$mins min"
+                    begin.toLocalDate() == now.toLocalDate() -> timeText(ctx, ev.begin)
+                    else -> if (wide) "tomorrow " + timeText(ctx, ev.begin) else "tomorrow"
+                }
+                add(AgendaLine("event", ev.title, whenText, false) { Actions.calendar(ctx) })
+            }
             if (alarm != null) {
                 val at = java.time.Instant.ofEpochMilli(alarm).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()
                 val time = android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(alarm))
@@ -689,21 +710,17 @@ private fun ClockSlab(st: HomeState) {
             )
         }
         if (showAgenda) Column(
-            Modifier.align(Alignment.CenterEnd).padding(end = 10.dp).width(agendaW),
-            verticalArrangement = Arrangement.spacedBy(GAP),
+            Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).width(agendaW),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            lines.forEachIndexed { i, l ->
-                Row(
-                    Modifier.fillMaxWidth().height(30.dp).flat(stackEnds(i == 0, i == lines.lastIndex, 15.dp))
-                        .clickable(onClick = l.go).padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Glyph(l.glyph, size = 15.dp, color = pal.acc, fill = l.fill)
-                    Spacer(Modifier.width(6.dp))
-                    Lbl(l.text, Modifier.weight(1f, fill = false), size = 12.sp)
+            lines.forEach { l ->
+                Row(Modifier.fillMaxWidth().height(28.dp).clickable(interactionSource = null, indication = null, onClick = l.go), verticalAlignment = Alignment.CenterVertically) {
+                    Glyph(l.glyph, size = 18.dp, color = pal.acc, fill = l.fill)
+                    Spacer(Modifier.width(9.dp))
+                    Lbl(l.text, Modifier.weight(1f, fill = false), size = 13.sp, weight = FontWeight.Medium)
                     if (l.note.isNotEmpty()) {
-                        Spacer(Modifier.width(5.dp))
-                        Lbl(l.note, size = 12.sp, color = pal.sub)
+                        Spacer(Modifier.width(6.dp))
+                        Lbl(l.note, size = 13.sp, color = pal.sub)
                     }
                 }
             }

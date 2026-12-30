@@ -2,10 +2,8 @@ package dev.ninomae.home
 
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
@@ -13,7 +11,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlin.math.roundToInt
 
@@ -23,24 +21,27 @@ data class DragSrc(
     val item: HomeItem? = null,
     val fromDock: Boolean = false,
     val folderId: String? = null,
+    /** Not on the home screen yet: dragged up from the things to add. */
+    val fresh: Boolean = false,
 )
 
 data class Hold(val src: DragSrc, val start: Offset)
 
 /** Tap, or hold (with a buzz) reporting where in root coordinates the finger is. */
 fun Modifier.holdable(onTap: () -> Unit, onHold: (Offset) -> Unit): Modifier = composed {
-    var origin by remember { mutableStateOf(Offset.Zero) }
+    val spot = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val tap by rememberUpdatedState(onTap)
     val hold by rememberUpdatedState(onHold)
     val haptic = LocalHapticFeedback.current
     this
-        .onGloballyPositioned { origin = it.positionInRoot() }
+        .onGloballyPositioned { spot[0] = it }
         .pointerInput(Unit) {
             detectTapGestures(
                 onTap = { tap() },
                 onLongPress = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    hold(origin + it)
+                    // Through its coordinates, since the page may be drawn smaller.
+                    spot[0]?.takeIf { c -> c.isAttached }?.let { c -> hold(c.localToRoot(it)) }
                 },
             )
         }
@@ -95,7 +96,8 @@ fun cellUnderFinger(ui: Ui): Pair<Int, Int>? {
     return ((p.x - r.left) / ui.cellW).toInt() to ((p.y - r.top) / ui.cellH).toInt()
 }
 
-fun overRemoveZone(ui: Ui): Boolean = ui.dragPos.y < ui.gridRect.top + ui.heldPx && ui.gridRect != androidx.compose.ui.geometry.Rect.Zero
+/** Letting go here takes it off: above the grid, or in edit mode anywhere under the page. */
+fun overRemoveZone(ui: Ui): Boolean = if (ui.editing) ui.dragPos.y > ui.cardBottom else ui.dragPos.y < ui.gridRect.top + ui.heldPx && ui.gridRect != androidx.compose.ui.geometry.Rect.Zero
 
 private fun performDrop(st: HomeState, ui: Ui) {
     val src = ui.drag?.src ?: return
@@ -106,7 +108,7 @@ private fun performDrop(st: HomeState, ui: Ui) {
     if (page < 0 && !overRemoveZone(ui) && !ui.dockRect.contains(ui.dragPos)) return
     val key = src.appKey ?: src.item?.takeIf { it.type == "app" }?.app
 
-    // Above the grid: take it off the home screen, or out of its folder.
+    // Take it off the home screen, or out of its folder.
     if (overRemoveZone(ui)) {
         when {
             src.item != null -> st.removeItem(src.item.id)
@@ -120,7 +122,7 @@ private fun performDrop(st: HomeState, ui: Ui) {
     if (ui.dockRect.contains(p) && key != null) {
         // A new pin on a full dock: say so, and leave the app where it was.
         if (key !in st.pinned && st.dockFull(screen)) { ui.note(DOCK_FULL); return }
-        val slot = ((p.x - ui.pinRect.left - ui.dockPadPx) / ui.dockSlotPx).roundToInt()
+        val slot = ((p.x - ui.pinRect.left - ui.dockPadPx) / (ui.dockSlotPx * ui.pageK)).roundToInt()
         st.pinAt(key, slot)
         src.item?.let { st.removeItem(it.id) }
         src.folderId?.let { st.removeFromFolder(it, key) }

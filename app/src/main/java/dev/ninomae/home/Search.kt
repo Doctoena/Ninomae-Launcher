@@ -1,5 +1,6 @@
 package dev.ninomae.home
 
+import android.os.Build
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -159,7 +160,7 @@ object Search {
         Answer.Setting("Display and brightness", "brightness_6", Settings.ACTION_DISPLAY_SETTINGS),
         Answer.Setting("Battery", "battery_full", Intent.ACTION_POWER_USAGE_SUMMARY),
         Answer.Setting("Sound and vibration", "volume_up", Settings.ACTION_SOUND_SETTINGS),
-        Answer.Setting("Notifications", "notifications", Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS),
+        Answer.Setting("Notifications", "notifications", if (Build.VERSION.SDK_INT >= 33) Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS else Settings.ACTION_SETTINGS),
         Answer.Setting("Apps", "apps", Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS),
         Answer.Setting("Storage", "hard_drive", Settings.ACTION_INTERNAL_STORAGE_SETTINGS),
         Answer.Setting("Location", "location_on", Settings.ACTION_LOCATION_SOURCE_SETTINGS),

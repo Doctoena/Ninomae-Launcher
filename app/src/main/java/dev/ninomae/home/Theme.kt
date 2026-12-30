@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 data class Pal(
     val l0: Color,
     val l1: Color,
-    val l3: Color,
     val l4: Color,
     val l5: Color,
     val fg: Color,
@@ -54,7 +53,6 @@ val LocalPal = staticCompositionLocalOf<Pal> { error("No palette") }
 private fun palOf(s: ColorScheme, dark: Boolean) = Pal(
     l0 = s.surface,
     l1 = s.surfaceContainerLow,
-    l3 = s.surfaceContainer,
     l4 = s.surfaceContainerHigh,
     l5 = s.surfaceContainerHighest,
     fg = s.onSurface,
@@ -129,11 +127,11 @@ private fun palFromSeed(seed: Int, dark: Boolean): Pal {
     val h = hsl[0]
     fun c(s: Float, l: Float) = Color(ColorUtils.HSLToColor(floatArrayOf(h, s, l)))
     return if (dark) Pal(
-        l0 = c(0.10f, 0.07f), l1 = c(0.10f, 0.09f), l3 = c(0.11f, 0.12f), l4 = c(0.11f, 0.145f), l5 = c(0.10f, 0.18f),
+        l0 = c(0.10f, 0.07f), l1 = c(0.10f, 0.09f), l4 = c(0.11f, 0.145f), l5 = c(0.10f, 0.18f),
         fg = c(0.20f, 0.92f), sub = c(0.10f, 0.74f), dim = c(0.06f, 0.52f), line = c(0.08f, 0.30f),
         acc = c(0.55f, 0.82f), ink = c(0.40f, 0.24f), sec = c(0.24f, 0.30f), dark = true,
     ) else Pal(
-        l0 = c(0.30f, 0.97f), l1 = c(0.28f, 0.95f), l3 = c(0.26f, 0.92f), l4 = c(0.24f, 0.89f), l5 = c(0.22f, 0.86f),
+        l0 = c(0.30f, 0.97f), l1 = c(0.28f, 0.95f), l4 = c(0.24f, 0.89f), l5 = c(0.22f, 0.86f),
         fg = c(0.20f, 0.11f), sub = c(0.10f, 0.32f), dim = c(0.06f, 0.50f), line = c(0.10f, 0.78f),
         acc = c(0.50f, 0.42f), ink = c(0.40f, 0.97f), sec = c(0.35f, 0.86f), dark = false,
     )
@@ -141,9 +139,7 @@ private fun palFromSeed(seed: Int, dark: Boolean): Pal {
 
 /** Corner radii by control size, as in the shell (Appearance.rounding). */
 object Rad {
-    val joined = 5.dp
     val segment = 10.dp
-    val dock = 20.dp
 }
 
 /** The icon shape chosen in Look: 0 squircle, 1 circle, 2 rounded square, 3 square. */

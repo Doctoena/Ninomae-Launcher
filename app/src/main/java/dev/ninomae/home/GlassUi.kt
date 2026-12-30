@@ -10,11 +10,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -27,14 +24,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /* The frosted-glass look shared by the app drawer and settings. */
 
@@ -68,31 +64,6 @@ fun GlassBackdrop(st: HomeState, wash: Float = 0.72f, progress: () -> Float) {
         Modifier.fillMaxSize().graphicsLayer { alpha = progress().coerceIn(0f, 1f) }
             .background(pal.l0.copy(alpha = if (frosted != null) (wash * st.glassTint).coerceIn(0f, 0.95f) else 0.84f)),
     )
-}
-
-@Composable
-fun GlassButton(glyph: String, size: Dp = 38.dp, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    Box(
-        Modifier.size(size).flat(CircleShape).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Glyph(glyph, size = size * 0.5f, color = if (size > 40.dp) pal.fg else pal.sub) }
-}
-
-/** An app's icon on glass: themed (and coloured) icons get a frosted tile (no sheen line: the user didn't like it), others draw as they are. */
-@Composable
-fun GlassIcon(app: AppEntry, size: Dp) {
-    val pal = LocalPal.current
-    if (LocalIconStyle.current >= 1 && app.mono != null) {
-        val shape = iconShape(size)
-        val c = themedColour(app)
-        // Coloured icons get a faint wash of their own colour on the glass too.
-        val wash = if (c != pal.acc) c.copy(alpha = 0.14f) else Color.Transparent
-        Box(
-            Modifier.size(size).clip(shape).background(Color.White.copy(alpha = if (pal.dark) 0.12f else 0.48f)).background(wash).border(1.dp, Color.White.copy(alpha = 0.20f), shape),
-            contentAlignment = Alignment.Center,
-        ) { Image(app.mono, app.label, Modifier.size(size * 0.86f), colorFilter = ColorFilter.tint(c)) }
-    } else AppIcon(app, size)
 }
 
 /** The dock in miniature: up to [count] pinned apps [cell] wide, a line, then search. */
@@ -135,54 +106,48 @@ fun Modifier.frost(st: HomeState, wash: Float): Modifier {
     val pic = st.glass
     // How dark the glass is can be set in Look (glassTint, 1 = as designed).
     val tint = if (pic != null) pal.l0.copy(alpha = (wash * st.glassTint).coerceIn(0f, 0.95f)) else pal.l1.copy(alpha = maxOf(0.88f, wash))
-    return this.then(FrostElement(pic, tint, androidx.compose.ui.platform.LocalView.current))
+    return this.then(FrostElement(pic, tint, androidx.compose.ui.platform.LocalView.current, LocalWallRect.current))
 }
 
 /** Draws the frosted wallpaper copy at the screen position of the piece, then the wash. A node, so it costs no composition. */
-private data class FrostElement(val pic: androidx.compose.ui.graphics.ImageBitmap?, val tint: Color, val view: android.view.View) :
+private data class FrostElement(val pic: androidx.compose.ui.graphics.ImageBitmap?, val tint: Color, val view: android.view.View, val wall: () -> Rect?) :
     androidx.compose.ui.node.ModifierNodeElement<FrostNode>() {
-    override fun create() = FrostNode(pic, tint, view)
+    override fun create() = FrostNode(pic, tint, view, wall)
     override fun update(node: FrostNode) {
-        node.pic = pic; node.tint = tint; node.view = view
+        node.pic = pic; node.tint = tint; node.view = view; node.wall = wall
         node.invalidateDraw()
     }
 }
 
-private class FrostNode(var pic: androidx.compose.ui.graphics.ImageBitmap?, var tint: Color, var view: android.view.View) :
+private class FrostNode(var pic: androidx.compose.ui.graphics.ImageBitmap?, var tint: Color, var view: android.view.View, var wall: () -> Rect?) :
     Modifier.Node(), androidx.compose.ui.node.DrawModifierNode, androidx.compose.ui.node.GlobalPositionAwareModifierNode {
     private var origin = Offset.Zero
+    /** How big it's drawn on screen: less than 1 on a page that's stepped back. */
+    private var scale = 1f
 
     override fun onGloballyPositioned(coordinates: androidx.compose.ui.layout.LayoutCoordinates) {
         val o = coordinates.positionInRoot()
-        if (o != origin) { origin = o; if (pic != null) invalidateDraw() }
+        val w = coordinates.size.width.toFloat()
+        val s = if (w > 0f) ((coordinates.localToRoot(Offset(w, 0f)).x - o.x) / w).takeIf { it > 0.05f } ?: 1f else 1f
+        if (o != origin || s != scale) { origin = o; scale = s; if (pic != null) invalidateDraw() }
     }
 
     override fun androidx.compose.ui.graphics.drawscope.ContentDrawScope.draw() {
         pic?.let { p ->
-            val sw = view.width.toFloat()
-            val sh = view.height.toFloat()
-            val k = maxOf(sw / p.width, sh / p.height)
+            // Where the wallpaper is on screen, seen from here.
+            val on = wall() ?: Rect(0f, 0f, view.width.toFloat(), view.height.toFloat())
+            val k = maxOf(on.width / p.width, on.height / p.height)
             val dw = p.width * k
             val dh = p.height * k
             drawImage(
                 p,
-                dstOffset = androidx.compose.ui.unit.IntOffset(((sw - dw) / 2 - origin.x).toInt(), ((sh - dh) / 2 - origin.y).toInt()),
-                dstSize = androidx.compose.ui.unit.IntSize(dw.toInt(), dh.toInt()),
+                dstOffset = androidx.compose.ui.unit.IntOffset(((on.center.x - dw / 2 - origin.x) / scale).toInt(), ((on.center.y - dh / 2 - origin.y) / scale).toInt()),
+                dstSize = androidx.compose.ui.unit.IntSize((dw / scale).toInt(), (dh / scale).toInt()),
                 filterQuality = FilterQuality.High,
             )
         }
         drawRect(tint)
         drawContent()
-    }
-}
-
-/** The head of a full-screen page: an optional way back, its name, and round buttons at the end. */
-@Composable
-fun PageHead(title: String, back: (() -> Unit)? = null, buttons: @Composable () -> Unit = {}) {
-    Row(Modifier.height(48.dp).padding(start = if (back == null) 6.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (back != null) { GlassButton("arrow_back", 44.dp, back); Spacer(Modifier.width(13.dp)) }
-        Lbl(title, Modifier.weight(1f), size = 21.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { buttons() }
     }
 }
 

@@ -1,5 +1,7 @@
 package dev.ninomae.home
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -18,9 +20,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -31,15 +30,17 @@ import kotlin.math.abs
 
 /*
  * The edge sidebar: slide up along the chosen edge of the home screen and a slim
- * rail of your own apps grows out of that edge, at your thumb or in the middle. Keep the finger down and
- * glide: the icon under it and its neighbours swell inside the rail, the one under it on a lit piece, and
- * its name sits in a bubble joined onto the rail. Lift to open it; lift anywhere else and the rail stays open for taps.
+ * rail of your own apps floats in beside it, at your thumb or in the middle. Keep the finger down and
+ * glide: the icon under it and its neighbours swell inside the rail, the one under it on a lit disc, and
+ * its name floats beside it. Lift to open it; lift anywhere else and the rail stays open for taps.
  */
 
-private val EDGE_W = 70.dp
+val EDGE_W = 62.dp
+/** How far it floats from the edge. */
+val EDGE_GAP = 10.dp
 /** Each icon has a fixed slot, so what's under the finger never shifts while the icons swell. */
-private val EDGE_ROW = 52.dp
-private val EDGE_PAD = 8.dp
+val EDGE_ROW = 52.dp
+val EDGE_PAD = 10.dp
 /** How far in from the edge a slide can start. */
 private val EDGE_ZONE = 24.dp
 
@@ -67,7 +68,8 @@ fun Modifier.edgeTracker(st: HomeState, ui: Ui, tick: () -> Unit, open: (AppEntr
             var items = emptyList<AppEntry>()
             while (true) {
                 val ev = awaitPointerEvent(PointerEventPass.Initial)
-                val c = ev.changes.firstOrNull { it.id == id } ?: break
+                val c = ev.changes.firstOrNull { it.id == id } 
+                if (c == null) { ui.edgeSel = -1; break }
                 if (!c.pressed) {
                     if (opened) {
                         c.consume()
@@ -94,7 +96,7 @@ fun Modifier.edgeTracker(st: HomeState, ui: Ui, tick: () -> Unit, open: (AppEntr
                 }
                 c.consume()
                 // Which icon is under the finger (anywhere across the rail, and a thumb's width beyond it).
-                val w = EDGE_W.toPx()
+                val w = (EDGE_W + EDGE_GAP).toPx()
                 val inside = if (st.edgeRight) c.position.x > size.width - w - 72.dp.toPx() else c.position.x < w + 72.dp.toPx()
                 val row = ((c.position.y - ui.edgeTop - EDGE_PAD.toPx()) / EDGE_ROW.toPx()).let { if (it < 0f) -1 else it.toInt() }
                 val sel = if (inside && row in items.indices) row else -1
@@ -107,7 +109,7 @@ fun Modifier.edgeTracker(st: HomeState, ui: Ui, tick: () -> Unit, open: (AppEntr
     }
 }
 
-/** The rail, grown out of its edge, and the name of the icon under the finger beside it. [progress] is read only while drawing. */
+/** The rail, floating by its edge like the dock stood up, and the name of the icon under the finger beside it. [progress] is read only while drawing. */
 @Composable
 fun EdgePanel(st: HomeState, ui: Ui, progress: () -> Float, open: (AppEntry) -> Unit) {
     val pal = LocalPal.current
@@ -125,12 +127,12 @@ fun EdgePanel(st: HomeState, ui: Ui, progress: () -> Float, open: (AppEntry) -> 
         Box(
             Modifier
                 .align(side)
-                .offset(y = top - FLARE)
+                .offset(x = if (right) -EDGE_GAP else EDGE_GAP, y = top)
                 .width(if (items.isEmpty()) 170.dp else EDGE_W)
-                .then(slide),
+                .then(slide)
+                .frosted(st, RoundedCornerShape(EDGE_W / 2), wash = 0.80f, edge = 0.09f),
         ) {
-            Box(Modifier.matchParentSize().sideGlass(st, right))
-            Column(Modifier.fillMaxWidth().padding(vertical = FLARE + EDGE_PAD)) {
+            Column(Modifier.fillMaxWidth().padding(vertical = EDGE_PAD)) {
                 if (items.isEmpty()) {
                     Box(Modifier.fillMaxWidth().height(EDGE_ROW).padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
                         Lbl("Hold an app → Add to edge", size = 12.sp, color = pal.sub, maxLines = 2)
@@ -149,11 +151,10 @@ fun EdgePanel(st: HomeState, ui: Ui, progress: () -> Float, open: (AppEntry) -> 
             val y = top + EDGE_PAD + EDGE_ROW * ui.edgeSel + EDGE_ROW / 2 - 21.dp
             Box(
                 Modifier.align(side).offset(y = y)
-                    .padding(start = if (right) 0.dp else EDGE_W + 4.dp, end = if (right) EDGE_W + 4.dp else 0.dp)
+                    .padding(start = if (right) 0.dp else EDGE_GAP + EDGE_W + 10.dp, end = if (right) EDGE_GAP + EDGE_W + 10.dp else 0.dp)
                     .then(slide)
                     .height(42.dp)
-                    // Joined onto the rail: small corners on the side that meets it.
-                    .frosted(st, if (right) corners(21.dp, 6.dp, 6.dp, 21.dp) else corners(6.dp, 21.dp, 21.dp, 6.dp), wash = 0.78f, edge = 0.09f)
+                    .frosted(st, CircleShape, wash = 0.80f, edge = 0.09f)
                     .padding(horizontal = 18.dp),
                 contentAlignment = Alignment.Center,
             ) { Lbl(sel.label, size = 15.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
@@ -161,7 +162,7 @@ fun EdgePanel(st: HomeState, ui: Ui, progress: () -> Float, open: (AppEntry) -> 
     }
 }
 
-/** One icon in the rail. [near] (0..1) is how much it swells, in place; the one under the finger sits on a lit piece. */
+/** One icon in the rail. [near] (0..1) is how much it swells, in place; the one under the finger sits on a lit disc. */
 @Composable
 private fun EdgeIcon(app: AppEntry, i: Int, near: Float, on: Boolean, progress: () -> Float, onClick: () -> Unit) {
     val pal = LocalPal.current
@@ -179,16 +180,13 @@ private fun EdgeIcon(app: AppEntry, i: Int, near: Float, on: Boolean, progress: 
                 translationY = (1f - e) * 10.dp.toPx()
             }
             .drawBehind {
-                if (lit > 0.01f) drawRoundRect(
-                    pal.acc.copy(alpha = 0.24f * lit), topLeft = Offset(7.dp.toPx(), 0f),
-                    size = Size(size.width - 14.dp.toPx(), size.height), cornerRadius = CornerRadius(16.dp.toPx()),
-                )
+                if (lit > 0.01f) drawCircle(pal.acc.copy(alpha = 0.24f * lit), size.minDimension / 2)
             }
             .clickable(onClick = onClick, indication = null, interactionSource = null),
         contentAlignment = Alignment.Center,
     ) {
-        // 34 dp at rest, 42 under the finger: it stays inside the 70 dp rail and its 52 dp slot.
-        PieceIcon(app, (34f + 8f * k).dp)
+        // 30 dp at rest, 37 under the finger: it stays inside its disc.
+        Box(Modifier.graphicsLayer { val s = 1f + 0.23f * k; scaleX = s; scaleY = s }) { Logo(app, 30.dp) }
     }
 }
 

@@ -13,8 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -25,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,7 +45,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,8 +62,8 @@ fun FolderPopup(st: HomeState, ui: Ui, progress: () -> Float, lift: () -> Float,
     val pal = LocalPal.current
     val density = LocalDensity.current
     val folder = st.home.firstOrNull { it.id == ui.folderId && it.type == "folder" } ?: return
-    val notes by NotifService.notes.collectAsState()
-    val badged = remember(notes) { if (st.dots) notes.map { it.pkg }.toSet() else emptySet() }
+    val waiting by NotifService.badged.collectAsState()
+    val badged = if (st.dots) waiting else emptySet()
     var adding by remember(folder.id) { mutableStateOf(false) }
     LaunchedEffect(ui.inFolder) { if (!ui.inFolder) adding = false }
     // Where it grows from: the folder's icon if it was tapped, else its cell.
@@ -155,7 +156,7 @@ fun FolderPopup(st: HomeState, ui: Ui, progress: () -> Float, lift: () -> Float,
 private val TILE_W = 88.dp
 val TILE_H = 90.dp
 
-/** The name, small (tap it to rename), and ✓ while picking apps. */
+/** The name, small (tap it to rename), and Done while picking apps. */
 @Composable
 private fun FolderCaption(st: HomeState, folder: HomeItem, adding: Boolean, onDone: () -> Unit) {
     val pal = LocalPal.current
@@ -164,7 +165,7 @@ private fun FolderCaption(st: HomeState, folder: HomeItem, adding: Boolean, onDo
     androidx.compose.runtime.DisposableEffect(folder.id) {
         onDispose { if (name != folder.name && st.home.any { it.id == folder.id }) st.renameFolder(folder.id, name) }
     }
-    Row(Modifier.fillMaxWidth().height(if (adding) 42.dp else 30.dp).padding(start = 12.dp, end = 1.dp, bottom = if (adding) 6.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(if (adding) 50.dp else 30.dp).padding(start = 12.dp, end = 1.dp, bottom = if (adding) 6.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
         BasicTextField(
             name, { name = it.take(24) },
             Modifier.weight(1f),
@@ -173,9 +174,7 @@ private fun FolderCaption(st: HomeState, folder: HomeItem, adding: Boolean, onDo
             cursorBrush = SolidColor(pal.acc),
             decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (name.isEmpty()) Lbl("Folder", size = 13.sp, color = pal.dim, weight = FontWeight.Medium); inner() } },
         )
-        if (adding) Box(Modifier.size(34.dp).flat(CircleShape, Tone.Solid).clickable(onClick = onDone), contentAlignment = Alignment.Center) {
-            Glyph("check", size = 19.dp, color = pal.ink)
-        }
+        if (adding) PanelWord("Done", onClick = onDone)
     }
 }
 
@@ -224,7 +223,7 @@ fun AddTile(modifier: Modifier = Modifier.width(TILE_W), glyph: String = "add", 
     }
 }
 
-/** Pick what's in the folder: every app, lit and ticked if it's in. */
+/** Pick what's in the folder: every app, with a check on the ones in it. */
 @Composable
 private fun FolderPicker(st: HomeState, ui: Ui, folder: HomeItem) {
     val pal = LocalPal.current
@@ -233,16 +232,19 @@ private fun FolderPicker(st: HomeState, ui: Ui, folder: HomeItem) {
         st.apps.filter { it.key !in st.hidden && (q.isBlank() || it.label.contains(q.trim(), ignoreCase = true)) }
             .sortedBy { it.label.lowercase() }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(GAP)) {
-        Row(Modifier.fillMaxWidth().height(46.dp).flat(stackEnds(true, apps.isEmpty())).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Glyph("search", size = 19.dp, color = pal.acc)
-            Spacer(Modifier.width(11.dp))
+    Column {
+        Row(
+            Modifier.padding(horizontal = 4.dp).fillMaxWidth().height(50.dp).frosted(st, CircleShape, wash = 0.78f, edge = 0.09f).padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Glyph("search", size = 21.dp, color = pal.acc)
+            Spacer(Modifier.width(13.dp))
             TextLine(q, "Find an app to add", Modifier.weight(1f)) { q = it }
         }
-        LazyColumn(Modifier.heightIn(max = 316.dp).clip(corners(INNER, INNER, OUTER, OUTER)), verticalArrangement = Arrangement.spacedBy(GAP)) {
+        LazyColumn(Modifier.heightIn(max = 316.dp).fadeEnds(), contentPadding = PaddingValues(vertical = 8.dp)) {
             items(apps, key = { it.key }) { app ->
                 val inside = app.key in folder.apps
-                PickRow(app, inside, stackEnds(false, app == apps.last())) {
+                PickLine(app, inside) {
                     if (inside) {
                         // A folder needs two apps; taking out the second-last turns it back into an app.
                         if (folder.apps.size <= 2) ui.close()
@@ -250,74 +252,22 @@ private fun FolderPicker(st: HomeState, ui: Ui, folder: HomeItem) {
                     } else st.mergeInto(folder, app.key, null)
                 }
             }
+            if (apps.isEmpty()) item { Lbl("No app matches “${q.trim()}”", Modifier.padding(horizontal = 22.dp, vertical = 12.dp), size = 15.sp, color = pal.sub, maxLines = 2) }
         }
     }
 }
 
-/** An app to tick in a list of them. */
-@Composable
-fun PickRow(app: AppEntry, on: Boolean, shape: androidx.compose.ui.graphics.Shape, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().height(50.dp).flat(shape, if (on) Tone.Lit else Tone.Plain).clickable(onClick = onClick).padding(horizontal = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PieceIcon(app, 30.dp)
-        Spacer(Modifier.width(14.dp))
-        Lbl(app.label, Modifier.weight(1f))
-        Tick(on)
-    }
-}
-
-/**
- * Rename an app: a panel sitting on the keyboard. Its own name on top, to put back, then the field and a
- * solid tick (or Enter) to save. Empty also puts its own name back.
- */
+/** Rename an app, over the keyboard: its name in a field, and a word to put its own back. Empty does that too. */
 @Composable
 fun RenamePanel(st: HomeState, ui: Ui, modifier: Modifier) {
-    val pal = LocalPal.current
     val app = st.app(ui.renameKey) ?: return
-    var text by remember(ui.openCount) {
-        mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(app.label, androidx.compose.ui.text.TextRange(0, app.label.length)))
-    }
-    val focus = remember { FocusRequester() }
-    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    LaunchedEffect(ui.openCount) { runCatching { focus.requestFocus() }; keyboard?.show() }
-    fun save() { st.rename(app.key, text.text.trim().takeIf { it != app.original }); ui.close() }
-    Column(
-        modifier.panel(st).holdTaps().padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(GAP),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().height(42.dp).flat(stackEnds(true, false))
-                .clickable { text = androidx.compose.ui.text.input.TextFieldValue(app.original, androidx.compose.ui.text.TextRange(app.original.length)) }
-                .padding(horizontal = 15.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Lbl("Its own name", size = 13.sp, color = pal.sub)
-            Spacer(Modifier.width(12.dp))
-            Lbl(app.original, Modifier.weight(1f), size = 13.5.sp, weight = FontWeight.Medium, align = TextAlign.End)
-            Spacer(Modifier.width(9.dp))
-            Glyph("undo", size = 17.dp, color = pal.acc)
+    var text by remember(ui.openCount) { mutableStateOf(TextFieldValue(app.label, TextRange(0, app.label.length))) }
+    fun save() { st.rename(app.key, text.text.trim().takeIf { it.isNotEmpty() && it != app.original }); ui.close() }
+    Column(modifier.float(st).holdTaps().padding(vertical = 10.dp)) {
+        PanelTitle("Rename") {
+            if (text.text != app.original) PanelWord("Use its own name") { text = TextFieldValue(app.original, TextRange(app.original.length)) }
         }
-        Row(Modifier.fillMaxWidth().height(58.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
-            Row(
-                Modifier.weight(1f).height(58.dp).flat(corners(INNER, INNER, INNER, OUTER), Tone.Lit).padding(horizontal = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PieceIcon(app, 34.dp)
-                Spacer(Modifier.width(13.dp))
-                BasicTextField(
-                    text, { text = it.copy(text = it.text.take(30)) },
-                    Modifier.weight(1f).focusRequester(focus),
-                    singleLine = true,
-                    textStyle = TextStyle(color = pal.fg, fontSize = 17.sp, fontFamily = Sans, fontWeight = FontWeight.Medium),
-                    cursorBrush = SolidColor(pal.acc),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { save() }),
-                    decorationBox = { inner -> Box { if (text.text.isEmpty()) Lbl(app.original, size = 17.sp, color = pal.sub); inner() } },
-                )
-            }
-            IconPiece("check", corners(INNER, INNER, OUTER, INNER), Modifier.size(62.dp, 58.dp).pressScale(), Tone.Solid, 25.dp) { save() }
-        }
+        NameField(st, text, app.original, 30, "check", true, focus = true, lead = { Logo(app, 27.dp) }, onDone = { save() }) { text = it }
+        Lbl("Its own name is ${app.original}", Modifier.padding(start = 26.dp, end = 26.dp, top = 10.dp, bottom = 6.dp), size = 13.sp, color = LocalPal.current.sub)
     }
 }

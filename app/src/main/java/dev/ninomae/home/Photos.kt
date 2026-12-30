@@ -5,20 +5,19 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +28,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -204,9 +206,8 @@ object Photos {
 }
 
 /**
- * The photo widget: a panel holding the photo, and joined under it what it is, when it was taken, and
- * ‹ › to step through. Tap the photo to open it
- * in Immich.
+ * The photo widget: the photo fills it, with what it is, when it was taken and ‹ › to step through written on its foot.
+ * Tap it to open it in Immich.
  */
 @Composable
 fun PhotoWidget(st: HomeState, ui: Ui, modifier: Modifier) {
@@ -218,49 +219,41 @@ fun PhotoWidget(st: HomeState, ui: Ui, modifier: Modifier) {
     val pic by produceState<ImageBitmap?>(null, photo?.id) { value = photo?.let { Photos.thumb(st, it.id) } }
     val ready = Photos.configured(st)
 
-    BoxWithConstraints(modifier) {
-        val roomy = maxWidth > 220.dp
-        Column(Modifier.fillMaxSize().panel(st).padding(8.dp), verticalArrangement = Arrangement.spacedBy(GAP)) {
-            Box(
-                Modifier.weight(1f).fillMaxWidth().flat(stackEnds(true, false))
-                    .clickable {
-                        when {
-                            !ready -> ui.openSettings("photos")
-                            photo != null -> Photos.openInImmich(ctx, st, photo.id)
-                            else -> {}
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                val p = pic
-                when {
-                    p != null -> Image(p, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    !ready -> Note("photo_library", "Your Immich photos", "Set it up in Settings → Photos")
-                    Photos.error != null -> Note("cloud_off", "Can't reach Immich", Photos.error!!.replaceFirstChar { it.uppercase() })
-                    Photos.loading || photo != null -> Glyph("photo_library", size = 30.dp, color = pal.sub)
-                    else -> Note("photo_library", "No photos", "Nothing to show yet")
-                }
+    BoxWithConstraints(
+        modifier.panel(st, RoundedCornerShape(PIECE_R)).clickable {
+            when {
+                !ready -> ui.openSettings("photos")
+                photo != null -> Photos.openInImmich(ctx, st, photo.id)
             }
-            val steps = roomy && list.size > 1
-            Row(Modifier.fillMaxWidth().height(50.dp), horizontalArrangement = Arrangement.spacedBy(GAP)) {
-                Column(
-                    Modifier.weight(1f).fillMaxHeight().flat(corners(INNER, INNER, if (steps) INNER else OUTER, OUTER))
-                        .clickable(enabled = list.size > 1) { Photos.step(1) }.padding(horizontal = 15.dp),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Lbl(if (!ready) "Photos" else when (Photos.shownMode) { 0 -> "On this day"; 1 -> "Favourites"; else -> "Random" }, size = 14.sp, weight = FontWeight.SemiBold)
-                    Lbl(caption(photo, list.size), size = 11.5.sp, color = pal.sub)
-                }
-                if (steps) {
-                    IconPiece("chevron_left", RoundedCornerShape(INNER), Modifier.width(46.dp).fillMaxHeight()) { Photos.step(-1) }
-                    IconPiece("chevron_right", corners(INNER, INNER, OUTER, INNER), Modifier.width(46.dp).fillMaxHeight()) { Photos.step(1) }
-                }
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        val roomy = maxWidth > 220.dp
+        val p = pic
+        when {
+            p != null -> Image(p, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            !ready -> Note("photo_library", "Your Immich photos", "Set it up in Settings → Photos")
+            Photos.error != null -> Note("cloud_off", "Can't reach Immich", Photos.error!!.replaceFirstChar { it.uppercase() })
+            Photos.loading || photo != null -> Glyph("photo_library", size = 30.dp, color = pal.sub)
+            else -> Note("photo_library", "No photos", "Nothing to show yet")
+        }
+        if (p != null) Row(
+            // White on the photo's darkened foot, whatever the theme.
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))))
+                .padding(start = 22.dp, end = 12.dp, top = 30.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Lbl(when (Photos.shownMode) { 0 -> "On this day"; 1 -> "Favourites"; else -> "Random" }, size = 15.sp, color = Color.White, weight = FontWeight.SemiBold)
+                Lbl(caption(photo, list.size), size = 13.sp, color = Color.White.copy(alpha = 0.78f))
+            }
+            if (list.size > 1) listOf("chevron_left" to -1, "chevron_right" to 1).drop(if (roomy) 0 else 1).forEach { (g, by) ->
+                Box(Modifier.size(42.dp).clip(CircleShape).clickable { Photos.step(by) }, contentAlignment = Alignment.Center) { Glyph(g, size = 25.dp, color = Color.White) }
             }
         }
     }
 }
 
-/** "2023 · 3 years ago · 1 of 4", or the date for favourites and random ones. */
 private fun caption(p: Photos.Photo?, count: Int): String {
     if (p == null) return if (Photos.fellBack) "Nothing on this day" else ""
     val of = if (count > 1) " · ${Photos.index + 1} of $count" else ""

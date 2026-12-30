@@ -11,8 +11,8 @@ android {
         applicationId = "dev.ninomae.home"
         minSdk = 31 // wallpaper colours (Material You)
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.0.0"
+        versionCode = 7
+        versionName = "2.0.0"
     }
 
     // The release key lives outside the repo: its path and passwords come from ~/.gradle/gradle.properties
@@ -31,6 +31,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
