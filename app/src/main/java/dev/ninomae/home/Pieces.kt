@@ -105,12 +105,12 @@ fun PanelWord(text: String, color: Color = LocalPal.current.acc, onClick: () -> 
 fun PanelLine() = Box(Modifier.padding(horizontal = 24.dp).fillMaxWidth().height(1.dp).background(LocalPal.current.fg.copy(alpha = 0.12f)))
 
 /**
- * A name to type, in a bar like the dock, with a solid button at the end that's faint until [ready]. Done on the keyboard presses it.
+ * A name to type, in a bar like the dock, with a solid button at the end that's faint until [ready] (none without a [glyph]). Done on the keyboard presses it.
  * [focus] opens the keyboard on it straight away.
  */
 @Composable
 fun NameField(
-    st: HomeState, value: TextFieldValue, hint: String, max: Int, glyph: String, ready: Boolean, modifier: Modifier = Modifier, focus: Boolean = false,
+    st: HomeState, value: TextFieldValue, hint: String, max: Int, glyph: String?, ready: Boolean, modifier: Modifier = Modifier, focus: Boolean = false,
     lead: @Composable () -> Unit, onDone: () -> Unit, onChange: (TextFieldValue) -> Unit,
 ) {
     val pal = LocalPal.current
@@ -133,7 +133,7 @@ fun NameField(
             decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (value.text.isEmpty()) Lbl(hint, size = 16.sp, color = pal.sub); inner() } },
         )
         Spacer(Modifier.width(8.dp))
-        Box(Modifier.size(46.dp).pressScale().clip(CircleShape).background(if (ready) pal.acc else pal.fg.copy(alpha = 0.09f)).clickable(enabled = ready, onClick = onDone), contentAlignment = Alignment.Center) {
+        if (glyph != null) Box(Modifier.size(46.dp).pressScale().clip(CircleShape).background(if (ready) pal.acc else pal.fg.copy(alpha = 0.09f)).clickable(enabled = ready, onClick = onDone), contentAlignment = Alignment.Center) {
             Glyph(glyph, size = 23.dp, color = if (ready) pal.ink else pal.sub)
         }
     }

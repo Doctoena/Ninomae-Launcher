@@ -119,12 +119,15 @@ Search them by name, swipe through them as cards and pick a size. On the home sc
 
 <br>
 
-- **App pairs**: two apps side by side in split screen with one tap. Hold an app → More → Make a pair.
+- **App pairs**: two apps side by side in split screen with one tap. Hold an app → More → Make a pair. Unfolded, you can also drag an app to the left or right edge and pick one to go beside it.
+- **Your own names and icons**: hold an app → More → Name and icon. Pick a symbol, a letter, a picture, or an icon from a pack.
+- **Undo**: whatever you take off, hide or unpin can be put back for a few seconds.
+- **Same apps on both screens** (off by default): add or remove an app on one screen and the other follows, each with its own layout. Settings → Home screen.
 - **Tags**: the drawer's own tabs. **＋** makes one, and **Edit** inside it changes its apps, name and symbol.
 - **Search answers**: `12*7`, `15% of 80`, `5 km to mi`, or a contact's name to call or text them.
 - **Big folders**: resize a folder on the home screen and open its apps without opening it.
 - **Photos**: a widget with memories, favourites or random pictures from your own [Immich](https://immich.app) server.
-- **Hidden apps**, a locked layout, and your own names for apps.
+- **Hidden apps**, and a locked layout.
 - **Backup**: your whole home screen in one file. Your Immich key is never in it.
 - **Uninstalling** an app takes it off everywhere, along with its widgets.
 

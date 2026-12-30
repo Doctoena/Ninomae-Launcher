@@ -87,9 +87,15 @@ class HomeState private constructor(private val ctx: Context) {
 
     /** Home screen items for both screens (0 inner, 1 cover). */
     var home by mutableStateOf(loadHome(prefs))
+    /** [home] after its last change was finished, to tell what the next one changes. */
+    internal var settled = home
     var hidden by mutableStateOf(list("hidden").toSet())
         private set
     var renames by mutableStateOf(loadMap("renames"))
+        private set
+
+    /** The icons you chose for apps, by what they are (see [Looks]). */
+    var looks by mutableStateOf(loadMap("looks"))
         private set
 
     var labels by mutableStateOf(prefs.getBoolean("labels", true))
@@ -252,6 +258,57 @@ class HomeState private constructor(private val ctx: Context) {
         private set
 
     fun app(key: String?): AppEntry? = key?.let { byKey[it] }
+    fun nameOf(item: HomeItem) = itemName(this, ctx, item)
+
+    // ---------- the same things on both screens ----------
+
+    var sameApps by mutableStateOf(prefs.getBoolean("sameApps", false))
+        private set
+    var sameFolders by mutableStateOf(prefs.getBoolean("sameFolders", true))
+        private set
+    /** Off until asked for: they often need a different size. */
+    var sameWidgets by mutableStateOf(prefs.getBoolean("sameWidgets", false))
+        private set
+
+    fun updateSame(apps: Boolean = sameApps, folders: Boolean = sameFolders, widgets: Boolean = sameWidgets) {
+        val more = apps && (!sameApps || (folders && !sameFolders) || (widgets && !sameWidgets))
+        sameApps = apps; sameFolders = folders; sameWidgets = widgets
+        saveSame()
+        if (more) { matchScreens(); settled = home; commit(home) }
+    }
+
+    private fun saveSame() = prefs.edit().putBoolean("sameApps", sameApps).putBoolean("sameFolders", sameFolders).putBoolean("sameWidgets", sameWidgets).apply()
+
+    // ---------- undo ----------
+
+    fun snap() = Snap(home, feed, pinned, hidden, edgeApps, pairs, tags, Triple(sameApps, sameFolders, sameWidgets))
+
+    fun restore(s: Snap) {
+        sameApps = s.same.first; sameFolders = s.same.second; sameWidgets = s.same.third; saveSame()
+        home = s.home; settled = s.home; saveHome()
+        feed = s.feed; saveFeed()
+        pinned = s.pinned; saveList("pinned", pinned)
+        hidden = s.hidden; saveList("hidden", hidden.toList())
+        edgeApps = s.edge; saveList("edgeApps", edgeApps)
+        pairs = s.pairs; savePairs()
+        saveTags(s.tags)
+    }
+
+    /** [item] is coming off. Android forgets its widgets only once it can't be undone any more ([dropWidgets]). */
+    fun letGo(item: HomeItem) = saveList("leaving", (list("leaving") + widgetIds(listOf(item)).map { "$it" }).distinct())
+
+    private fun widgetIds(items: List<HomeItem>) = items.flatMap { it.stackParts }.filter { it.startsWith("w:") }.mapNotNull { it.drop(2).toIntOrNull() }
+
+    /** Give up the widgets that were taken off, but for the ones in [keep]. */
+    fun dropWidgets(keep: Snap? = null) {
+        val leaving = list("leaving")
+        if (leaving.isEmpty() || !AppWidgets.ready) return
+        val used = widgetIds(home + feed).toSet()
+        val held = keep?.let { widgetIds(it.home + it.feed).toSet() }.orEmpty()
+        val ids = leaving.mapNotNull { it.toIntOrNull() }.filter { it !in used }
+        ids.filter { it !in held }.forEach { AppWidgets.delete(it) }
+        saveList("leaving", ids.filter { it in held }.map { "$it" })
+    }
 
     // ---------- apps ----------
 
@@ -325,6 +382,7 @@ class HomeState private constructor(private val ctx: Context) {
             android.util.Log.i("Ninomae", "apps: ${list.size} in ${android.os.SystemClock.elapsedRealtime() - t0} ms, ${IconCache.drawn.get() - drawnBefore} icons drawn, the rest cached")
             withContext(Dispatchers.IO) { IconCache.prune(ctx, list.map { it.key }.toSet()) }
             forgetRemoved()
+            if (first) dropWidgets()
             if (widgetCheck) { widgetCheck = false; forgetDeadWidgets() }
             firstRunDefaults()
             homeDefaults()
@@ -366,7 +424,22 @@ class HomeState private constructor(private val ctx: Context) {
             tint = r.tint,
             mono = r.mono,
             installed = r.installed,
-        )
+        ).let { Looks.wear(ctx, it, looks[key]) }
+    }
+
+    /** [app] as it comes, without an icon chosen for it. */
+    fun plain(app: AppEntry): AppEntry = rendered[app.key]?.let { app.copy(icon = it.icon, tint = it.tint, mono = it.mono) } ?: app
+
+    /** Give an app your own name and icon. Null for either is its own. */
+    fun dress(key: String, label: String?, look: String?) {
+        renames = if (label.isNullOrBlank()) renames - key else renames + (key to label.trim())
+        looks = if (look == null) looks - key else looks + (key to look)
+        prefs.edit()
+            .putString("renames", JSONObject(renames as Map<*, *>).toString())
+            .putString("looks", JSONObject(looks as Map<*, *>).toString())
+            .apply()
+        apps = apps.map { if (it.key == key) Looks.wear(ctx, plain(it).copy(label = renames[key] ?: it.original), look) else it }
+            .sortedBy { it.label.lowercase() }
     }
 
     /**
@@ -384,7 +457,7 @@ class HomeState private constructor(private val ctx: Context) {
                     "folder" -> addAll(item.apps)
                 }
             }
-            addAll(pinned); addAll(edgeApps); addAll(recent); addAll(hidden); addAll(launches.keys); addAll(renames.keys)
+            addAll(pinned); addAll(edgeApps); addAll(recent); addAll(hidden); addAll(launches.keys); addAll(renames.keys); addAll(looks.keys)
             pairs.forEach { add(it.left); add(it.right) }
             tags.forEach { addAll(it.apps) }
         }
@@ -443,9 +516,11 @@ class HomeState private constructor(private val ctx: Context) {
         recent = fixAll(recent); saveList("recent", recent)
         hidden = hidden.mapNotNull(::fix).toSet(); saveList("hidden", hidden.toList())
         renames = renames.mapNotNull { (k, v) -> fix(k)?.let { it to v } }.toMap()
+        looks = looks.mapNotNull { (k, v) -> fix(k)?.let { it to v } }.toMap()
         launches = launches.entries.mapNotNull { (k, v) -> fix(k)?.let { it to v } }.groupBy({ it.first }, { it.second }).mapValues { it.value.sum() }
         prefs.edit()
             .putString("renames", JSONObject(renames as Map<*, *>).toString())
+            .putString("looks", JSONObject(looks as Map<*, *>).toString())
             .putString("launches", JSONObject(launches as Map<*, *>).toString())
             .apply()
         // A pair missing a side can't open any more.
@@ -635,13 +710,6 @@ class HomeState private constructor(private val ctx: Context) {
         saveList("hidden", hidden.toList())
     }
 
-    fun rename(key: String, label: String?) {
-        renames = if (label.isNullOrBlank()) renames - key else renames + (key to label.trim())
-        prefs.edit().putString("renames", JSONObject(renames as Map<*, *>).toString()).apply()
-        apps = apps.map { if (it.key == key) it.copy(label = renames[key] ?: it.original) else it }
-            .sortedBy { it.label.lowercase() }
-    }
-
     fun saveHome() = prefs.edit().putString("homeItems", homeToJson(home)).apply()
 
     private fun homeDefaults() {
@@ -655,6 +723,7 @@ class HomeState private constructor(private val ctx: Context) {
                         HomeItem(id = newId(), screen = 1, page = 0, x = 0, y = 0, w = 4, h = 1, type = "nwidget", kind = "clock"),
                         HomeItem(id = newId(), screen = 1, page = 0, x = 0, y = 1, w = 4, h = 1, type = "nwidget", kind = "player"),
                     )
+                    settled = home
                     saveHome()
                 }
                 prefs.edit().putBoolean("coverPhoneV3", true).apply()
@@ -666,6 +735,7 @@ class HomeState private constructor(private val ctx: Context) {
             HomeItem(id = newId(), screen = 1, page = 0, x = 0, y = 0, w = 4, h = 1, type = "nwidget", kind = "clock"),
             HomeItem(id = newId(), screen = 1, page = 0, x = 0, y = 1, w = 4, h = 1, type = "nwidget", kind = "player"),
         )
+        settled = home
         saveHome()
     }
 

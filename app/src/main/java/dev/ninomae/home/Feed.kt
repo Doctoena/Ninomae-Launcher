@@ -131,7 +131,7 @@ private fun HomeState.addPiece(kind: String) = commitFeed(feed + piece(kind, fee
 private fun HomeState.changePiece(item: HomeItem) = commitFeed(feed.map { if (it.id == item.id) item else it })
 
 private fun HomeState.removePiece(item: HomeItem) {
-    if (item.type == "widget") AppWidgets.delete(item.widgetId)
+    letGo(item)
     commitFeed(feed.filter { it.id != item.id })
 }
 
@@ -352,7 +352,7 @@ private fun Pieces(st: HomeState, ui: Ui, editing: Boolean, tapped: String?, onT
                                     Box(
                                         Modifier.fillMaxSize().clip(shape).pointerInput(Unit) { }
                                             .background(Brush.horizontalGradient(0.3f to dark.copy(alpha = 0f), (if (item.w == 1) 0.5f else 0.68f) to dark.copy(alpha = 0.985f))),
-                                    ) { Tools(Modifier.align(Alignment.CenterEnd)) { onTapped(null); st.removePiece(item) } }
+                                    ) { Tools(Modifier.align(Alignment.CenterEnd)) { onTapped(null); ui.change(st, PIECES.firstOrNull { it.kind == item.kind }?.name ?: st.nameOf(item), "removed", glyph = PIECES.firstOrNull { it.kind == item.kind }?.glyph ?: "widgets") { st.removePiece(item) } } }
                                 }
                             }
                         }

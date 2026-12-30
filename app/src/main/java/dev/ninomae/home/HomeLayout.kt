@@ -27,6 +27,8 @@ data class HomeItem(
     val shortcutId: String = "",
     val pkg: String = "",
     val userSerial: Long = 0,
+    /** Shared with its counterpart on the other screen, while both screens keep the same things. */
+    val link: String = "",
 ) {
     val resizable get() = type == "widget" || type == "nwidget" || type == "stack" || type == "folder"
     val isWidget get() = type == "widget" || type == "nwidget" || type == "stack"
@@ -74,6 +76,7 @@ fun loadHome(prefs: SharedPreferences, key: String = "homeItems"): List<HomeItem
             shortcutId = o.optString("shortcutId"),
             pkg = o.optString("pkg"),
             userSerial = o.optLong("userSerial"),
+            link = o.optString("link"),
         )
     }
 }.getOrDefault(emptyList())
@@ -88,7 +91,7 @@ fun homeToJson(items: List<HomeItem>): String {
                 .put("type", it.type).put("app", it.app ?: "")
                 .put("apps", JSONArray(it.apps)).put("name", it.name)
                 .put("widgetId", it.widgetId).put("kind", it.kind)
-                .put("shortcutId", it.shortcutId).put("pkg", it.pkg).put("userSerial", it.userSerial),
+                .put("shortcutId", it.shortcutId).put("pkg", it.pkg).put("userSerial", it.userSerial).put("link", it.link),
         )
     }
     return a.toString()
@@ -131,13 +134,8 @@ fun HomeState.firstFree(screen: Int, w: Int, h: Int, startPage: Int = 0): Triple
 // ---------- changes ----------
 
 internal fun HomeState.commit(items: List<HomeItem>) {
-    // Pages left empty in the middle close up.
-    val fixed = (0..1).flatMap { screen ->
-        val mine = items.filter { it.screen == screen }
-        val used = mine.map { it.page }.distinct().sorted()
-        mine.map { it.copy(page = used.indexOf(it.page)) }
-    }
-    home = fixed
+    home = closeUp(items)
+    if (sameApps) { follow(settled); home = closeUp(home) }
     // Whatever ended up under the clock drawer moves to the first free spot.
     val under = home.filter { it.y < heldRows(it.screen, it.page) && !underDrawer(it) }
     home = home - under.toSet()
@@ -145,7 +143,15 @@ internal fun HomeState.commit(items: List<HomeItem>) {
         val (p, x, y) = firstFree(m.screen, m.w, m.h)
         home = home + m.copy(page = p, x = x, y = y)
     }
+    settled = home
     saveHome()
+}
+
+/** Pages left empty in the middle close up. */
+private fun closeUp(items: List<HomeItem>): List<HomeItem> = (0..1).flatMap { screen ->
+    val mine = items.filter { it.screen == screen }
+    val used = mine.map { it.page }.distinct().sorted()
+    mine.map { it.copy(page = used.indexOf(it.page)) }
 }
 
 /** On start, and when the clock drawer is turned on: move anything it would cover. */
@@ -165,7 +171,7 @@ fun HomeState.placeAt(screen: Int, page: Int, x: Int, y: Int, item: HomeItem) {
 
 fun HomeState.removeItem(id: String) {
     val item = home.firstOrNull { it.id == id } ?: return
-    item.stackParts.filter { it.startsWith("w:") }.forEach { AppWidgets.delete(it.drop(2).toIntOrNull() ?: 0) }
+    letGo(item)
     commit(home.filter { it.id != id })
 }
 
@@ -191,7 +197,7 @@ fun HomeState.unstack(stackId: String, part: String) {
     val others = home.filter { it.id != stackId } + listOfNotNull(rest)
     home = others
     val (p, x, y) = firstFree(s.screen, s.w, s.h, s.page)
-    commit(others + single(part, s.copy(id = newId(), page = p, x = x, y = y)))
+    commit(others + single(part, s.copy(id = newId(), page = p, x = x, y = y, link = "")))
 }
 
 /** After the grid shrinks, anything that no longer fits moves to the first free space. */

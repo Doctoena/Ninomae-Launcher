@@ -72,6 +72,7 @@ fun Modifier.dragTracker(st: HomeState, ui: Ui): Modifier = pointerInput(Unit) {
                 }
                 ui.hold = null
                 ui.drag = null
+                ui.sides = false
             }
         }
     }
@@ -105,16 +106,25 @@ private fun performDrop(st: HomeState, ui: Ui) {
     val screen = ui.screen
     val page = ui.page
     // Dropped while the widgets page is showing: nothing to drop onto there.
-    if (page < 0 && !overRemoveZone(ui) && !ui.dockRect.contains(ui.dragPos)) return
-    val key = src.appKey ?: src.item?.takeIf { it.type == "app" }?.app
+    if (page < 0 && !ui.overSide && !overRemoveZone(ui) && !ui.dockRect.contains(ui.dragPos)) return
+    val key = src.app
+    val app = st.app(key)
+    val name = src.item?.let { st.nameOf(it) } ?: app?.label ?: "App"
 
     // Take it off the home screen, or out of its folder.
     if (overRemoveZone(ui)) {
         when {
-            src.item != null -> st.removeItem(src.item.id)
-            src.folderId != null && key != null -> st.removeFromFolder(src.folderId, key)
-            src.fromDock && key != null -> st.togglePin(key)
+            src.item != null -> ui.change(st, name, "removed", app, itemGlyph(src.item)) { st.removeItem(src.item.id) }
+            src.folderId != null && key != null -> ui.change(st, name, "taken out", app) { st.removeFromFolder(src.folderId, key) }
+            src.fromDock && key != null -> ui.change(st, name, "unpinned", app) { st.togglePin(key) }
         }
+        return
+    }
+
+    // On a side of the unfolded screen: now one to go beside it.
+    if (ui.overSide && key != null) {
+        ui.beside = Beside(key, ui.overRight)
+        ui.layer = Layer.Beside
         return
     }
 
@@ -155,8 +165,10 @@ private fun performDrop(st: HomeState, ui: Ui) {
 
     if (st.fits(screen, page, x, y, w, h, ignore = src.item?.id)) {
         val item = src.item ?: HomeItem(st.newId(), screen, page, x, y, type = "app", app = key ?: return)
-        st.placeAt(screen, page, x, y, item)
-        if (src.fromDock && key != null) st.togglePin(key)
-        src.folderId?.let { if (key != null) st.removeFromFolder(it, key) }
+        ui.adding(st, name, app, itemGlyph(item)) {
+            st.placeAt(screen, page, x, y, item)
+            if (src.fromDock && key != null) st.togglePin(key)
+            src.folderId?.let { if (key != null) st.removeFromFolder(it, key) }
+        }
     }
 }

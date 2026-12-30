@@ -106,7 +106,7 @@ fun TagEditPanel(st: HomeState, ui: Ui, modifier: Modifier) {
     var glyph by remember(ui.openCount) { mutableStateOf(tag.glyph) }
     Column(modifier.float(st).holdTaps().padding(vertical = 10.dp)) {
         PanelTitle(if (fresh) "New tag" else "Edit tag") {
-            if (fresh) PanelWord("Cancel") { ui.back() } else PanelWord("Delete", DangerRed) { st.deleteTag(tag.id); ui.back() }
+            if (fresh) PanelWord("Cancel") { ui.back() } else PanelWord("Delete", DangerRed) { ui.change(st, tag.name, "deleted", glyph = tag.glyph) { st.deleteTag(tag.id) }; ui.back() }
         }
         NameField(
             st, name, "Name", 24, "check", name.text.isNotBlank(), Modifier.padding(top = 2.dp, bottom = 12.dp), focus = fresh,

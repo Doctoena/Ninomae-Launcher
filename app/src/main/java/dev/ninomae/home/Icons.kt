@@ -50,27 +50,28 @@ object Icons {
         packRes = null
         packMap = emptyMap()
         if (pkg == null) return
-        runCatching {
-            val res = ctx.packageManager.getResourcesForApplication(pkg)
-            val parser: XmlPullParser = res.getIdentifier("appfilter", "xml", pkg).takeIf { it != 0 }?.let { res.getXml(it) }
-                ?: XmlPullParserFactory.newInstance().newPullParser().also {
-                    it.setInput(ctx.createPackageContext(pkg, 0).assets.open("appfilter.xml"), "UTF-8")
-                }
-            val map = HashMap<String, String>()
-            while (parser.eventType != XmlPullParser.END_DOCUMENT) {
-                if (parser.eventType == XmlPullParser.START_TAG && parser.name == "item") {
-                    val comp = parser.getAttributeValue(null, "component")
-                    val draw = parser.getAttributeValue(null, "drawable")
-                    if (comp != null && draw != null && comp.startsWith("ComponentInfo{")) {
-                        map[comp.removePrefix("ComponentInfo{").removeSuffix("}")] = draw
-                    }
-                }
-                parser.next()
-            }
-            packRes = res
-            packMap = map
-        }
+        readPack(ctx, pkg)?.let { (res, map) -> packRes = res; packMap = map }
     }
+
+    private fun readPack(ctx: Context, pkg: String): Pair<Resources, Map<String, String>>? = runCatching {
+        val res = ctx.packageManager.getResourcesForApplication(pkg)
+        val parser: XmlPullParser = res.getIdentifier("appfilter", "xml", pkg).takeIf { it != 0 }?.let { res.getXml(it) }
+            ?: XmlPullParserFactory.newInstance().newPullParser().also {
+                it.setInput(ctx.createPackageContext(pkg, 0).assets.open("appfilter.xml"), "UTF-8")
+            }
+        val map = HashMap<String, String>()
+        while (parser.eventType != XmlPullParser.END_DOCUMENT) {
+            if (parser.eventType == XmlPullParser.START_TAG && parser.name == "item") {
+                val comp = parser.getAttributeValue(null, "component")
+                val draw = parser.getAttributeValue(null, "drawable")
+                if (comp != null && draw != null && comp.startsWith("ComponentInfo{")) {
+                    map[comp.removePrefix("ComponentInfo{").removeSuffix("}")] = draw
+                }
+            }
+            parser.next()
+        }
+        res to map
+    }.getOrNull()
 
     /** The pack's drawable for this app, if it has one. */
     fun fromPack(ctx: Context, pack: String?, cn: ComponentName): Drawable? {
@@ -81,6 +82,16 @@ object Icons {
         if (id == 0) return null
         return runCatching { res.getDrawableForDensity(id, ctx.resources.displayMetrics.densityDpi, null) }.getOrNull()
     }
+
+    /** Everything in a pack that belongs to an app, by name. */
+    fun packIcons(ctx: Context, pack: String): List<PackIcon> =
+        readPack(ctx, pack)?.second.orEmpty().values.distinct().sorted().map { PackIcon(pack, it) }
+
+    fun packDrawable(ctx: Context, i: PackIcon): Drawable? = runCatching {
+        val res = ctx.packageManager.getResourcesForApplication(i.pkg)
+        val id = res.getIdentifier(i.name, "drawable", i.pkg)
+        if (id == 0) null else res.getDrawableForDensity(id, ctx.resources.displayMetrics.densityDpi, null)
+    }.getOrNull()
 
     /** The icon straight from the app's resources, before any system theming flattens it. */
     fun rawIcon(ctx: Context, info: android.content.pm.LauncherActivityInfo): Drawable? = runCatching {

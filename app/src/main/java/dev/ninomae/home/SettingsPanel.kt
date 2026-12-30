@@ -91,6 +91,7 @@ private val INDEX = listOf(
     Entry("look", "blur_on", "Glass", "frost blur tint dark transparent strength"),
     Entry("home", "person", "Your name", "greeting"),
     Entry("home", "grid_view", "Grid size", "columns rows across down layout"),
+    Entry("home", "sync", "Same apps on both", "mirror screens cover inner copy sync folders widgets"),
     Entry("home", "schedule", "Clock drawer", "time weather hours next event top cover"),
     Entry("home", "label", "App names", "labels text"),
     Entry("home", "circle_notifications", "Notification dots", "badges"),
@@ -264,7 +265,7 @@ private fun Page(st: HomeState, ui: Ui, p: String, back: () -> Unit) {
             when (p) {
                 "look" -> LookPage(st, ui)
                 "home" -> HomePage(st, ui)
-                "edge" -> EdgePage(st)
+                "edge" -> EdgePage(st, ui)
                 "photos" -> PhotosPage(st)
                 "gestures" -> {
                     Switch("swipe_down", "Swipe down on the cover", st.swipeDown, "Opens the notification panel, uses accessibility") { st.updateSwipeDown(true, !st.swipeDown) }
@@ -395,6 +396,20 @@ private fun HomePage(st: HomeState, ui: Ui) {
     GridLine("Cover", 4..5, GridSize.coverCols, 5..7, GridSize.coverRows) { c, r -> st.updateGrid(1, c, r) }
     GridLine("Inner", 6..9, GridSize.innerCols, 4..6, GridSize.innerRows) { c, r -> st.updateGrid(0, c, r) }
     Spacer(Modifier.height(6.dp))
+    fun same(change: () -> Unit) {
+        val before = st.snap()
+        change()
+        val after = st.snap()
+        if (placed(before.home, 0) != placed(after.home, 0) || placed(before.home, 1) != placed(after.home, 1))
+            ui.show(st, BarOffer("Both screens have the same now", null, "sync", "Undo", 6000, after) { st.restore(before) })
+    }
+    Switch("sync", "Same apps on both", st.sameApps, "Each screen lays them out its own way") { same { st.updateSame(apps = !st.sameApps) } }
+    AnimatedVisibility(st.sameApps) {
+        Column {
+            Switch("folder", "Folders too", st.sameFolders) { same { st.updateSame(folders = !st.sameFolders) } }
+            Switch("widgets", "Widgets too", st.sameWidgets, "They often need a different size") { same { st.updateSame(widgets = !st.sameWidgets) } }
+        }
+    }
     Switch("schedule", "Clock drawer", st.clockDrawer, "At the top of your first page") { st.updateClockDrawer(!st.clockDrawer) }
     Switch("label", "App names", st.labels) { st.updateLabels(!st.labels) }
     Switch("circle_notifications", "Notification dots", st.dots) { st.updateDots(!st.dots) }
@@ -426,7 +441,7 @@ private fun GridLine(name: String, across: IntRange, cols: Int, down: IntRange, 
 
 /** The edge sidebar's page: the switch, which side and where it opens, then its apps (drag the handle to reorder, × to take one off) and a picker. */
 @Composable
-private fun EdgePage(st: HomeState) {
+private fun EdgePage(st: HomeState, ui: Ui) {
     val pal = LocalPal.current
     var adding by remember { mutableStateOf(false) }
     Switch("view_sidebar", "Edge sidebar", st.edgeOn, "Slide up along the edge, glide onto an app and lift") { st.updateEdgeOn(!st.edgeOn) }
@@ -441,7 +456,7 @@ private fun EdgePage(st: HomeState) {
     apps.forEach { app -> key(app.key) {
         val dragging = dragKey == app.key
         AppLine(app, Modifier.zIndex(if (dragging) 1f else 0f).graphicsLayer { if (dragging) { translationY = dragY; scaleX = 1.03f; scaleY = 1.03f } }) {
-            Tap("close", size = 18.dp) { st.toggleEdge(app.key) }
+            Tap("close", size = 18.dp) { ui.change(st, app.label, "taken off the edge", app) { st.toggleEdge(app.key) } }
             Box(
                 Modifier.size(40.dp, APP_H).pointerInput(app.key) {
                     detectVerticalDragGestures(

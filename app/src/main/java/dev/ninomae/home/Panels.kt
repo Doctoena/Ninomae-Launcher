@@ -45,9 +45,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -254,20 +252,5 @@ private fun FolderPicker(st: HomeState, ui: Ui, folder: HomeItem) {
             }
             if (apps.isEmpty()) item { Lbl("No app matches “${q.trim()}”", Modifier.padding(horizontal = 22.dp, vertical = 12.dp), size = 15.sp, color = pal.sub, maxLines = 2) }
         }
-    }
-}
-
-/** Rename an app, over the keyboard: its name in a field, and a word to put its own back. Empty does that too. */
-@Composable
-fun RenamePanel(st: HomeState, ui: Ui, modifier: Modifier) {
-    val app = st.app(ui.renameKey) ?: return
-    var text by remember(ui.openCount) { mutableStateOf(TextFieldValue(app.label, TextRange(0, app.label.length))) }
-    fun save() { st.rename(app.key, text.text.trim().takeIf { it.isNotEmpty() && it != app.original }); ui.close() }
-    Column(modifier.float(st).holdTaps().padding(vertical = 10.dp)) {
-        PanelTitle("Rename") {
-            if (text.text != app.original) PanelWord("Use its own name") { text = TextFieldValue(app.original, TextRange(app.original.length)) }
-        }
-        NameField(st, text, app.original, 30, "check", true, focus = true, lead = { Logo(app, 27.dp) }, onDone = { save() }) { text = it }
-        Lbl("Its own name is ${app.original}", Modifier.padding(start = 26.dp, end = 26.dp, top = 10.dp, bottom = 6.dp), size = 13.sp, color = LocalPal.current.sub)
     }
 }

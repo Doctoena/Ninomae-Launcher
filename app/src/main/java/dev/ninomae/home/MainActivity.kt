@@ -52,6 +52,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val pickPicture = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri ?: return@registerForActivityResult
+        lifecycleScope.launch {
+            ui.picked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Looks.picture(this@MainActivity, uri) }
+            if (ui.picked == null) Toast.makeText(this@MainActivity, "Couldn't open that picture", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -65,6 +73,7 @@ class MainActivity : ComponentActivity() {
         ui.askPermissions = { permissions.launch(it) }
         ui.backup = { saveBackup.launch("ninomae-launcher-${java.time.LocalDate.now()}.json") }
         ui.pickWallpaper = { pickWallpaper.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+        ui.pickPicture = { pickPicture.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
         ui.restore = { openBackup.launch(arrayOf("application/json", "text/plain", "*/*")) }
         // What's next and the weather, again every ten minutes while home is showing (coming back does it too).
         lifecycleScope.launch {
@@ -105,6 +114,7 @@ class MainActivity : ComponentActivity() {
         st.refreshAccess()
         st.checkWallpaper()
         Glance.refresh(this, st)
+        ui.askToKeep(st)
         Clock.start()
         Clock.tick()
     }

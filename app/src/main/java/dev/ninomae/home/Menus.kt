@@ -61,15 +61,17 @@ fun AppMenu(st: HomeState, ui: Ui) {
     var more by remember(app.key) { mutableStateOf(false) }
 
     val pin = MenuAction(if (pinned) "keep_off" else "keep", if (pinned) "Unpin" else "Pin", if (pinned) "Unpin from dock" else "Pin to dock") {
-        if (!pinned && st.dockFull(ui.screen)) ui.note(DOCK_FULL) else st.togglePin(app.key)
+        if (!pinned && st.dockFull(ui.screen)) ui.note(DOCK_FULL) else if (pinned) ui.change(st, app.label, "unpinned", app) { st.togglePin(app.key) } else st.togglePin(app.key)
         ui.back()
     }
     // Where it was held, if it can be taken off there.
     val off: MenuAction? = when {
         ui.menuFolderId != null -> MenuAction("remove_circle", "Take out") {
-            st.removeFromFolder(ui.menuFolderId!!, app.key); st.addAppToHome(app.key, ui.screen, maxOf(ui.page, 0)); ui.close()
+            val folder = ui.menuFolderId!!
+            ui.close()
+            ui.change(st, app.label, "taken out", app) { st.removeFromFolder(folder, app.key); st.addAppToHome(app.key, ui.screen, maxOf(ui.page, 0)) }
         }
-        ui.menuHomeId != null -> MenuAction("hide_source", "Remove") { st.removeItem(ui.menuHomeId!!); ui.back() }
+        ui.menuHomeId != null -> MenuAction("hide_source", "Remove") { ui.change(st, app.label, "removed", app) { st.removeItem(ui.menuHomeId!!) }; ui.back() }
         else -> null
     }
     val quick = listOf(
@@ -82,11 +84,14 @@ fun AppMenu(st: HomeState, ui: Ui) {
     val rest = listOfNotNull(
         MenuAction("join", "Make a pair") { ui.newPair(app.key) },
         if (off != null) pin else null,
-        if (st.edgeOn) MenuAction(if (onEdge) "playlist_remove" else "playlist_add", if (onEdge) "Take off the edge" else "Add to edge") { st.toggleEdge(app.key); ui.back() } else null,
-        if (off == null && !onHome) MenuAction("add_to_home_screen", "Add to home") { st.addAppToHome(app.key, ui.screen, maxOf(ui.page, 0)); ui.back() } else null,
+        if (st.edgeOn) MenuAction(if (onEdge) "playlist_remove" else "playlist_add", if (onEdge) "Take off the edge" else "Add to edge") {
+            if (onEdge) ui.change(st, app.label, "taken off the edge", app) { st.toggleEdge(app.key) } else st.toggleEdge(app.key)
+            ui.back()
+        } else null,
+        if (off == null && !onHome) MenuAction("add_to_home_screen", "Add to home") { ui.adding(st, app.label, app) { st.addAppToHome(app.key, ui.screen, maxOf(ui.page, 0)) }; ui.back() } else null,
         MenuAction("sell", "Tags") { ui.pickTags(app.key) },
-        MenuAction("edit", "Rename") { ui.rename(app.key) },
-        MenuAction("visibility_off", "Hide") { st.setHidden(app.key, true); ui.back() },
+        MenuAction("edit", "Name and icon") { ui.rename(app.key) },
+        MenuAction("visibility_off", "Hide") { ui.change(st, app.label, "hidden", app) { st.setHidden(app.key, true) }; ui.back() },
         MenuAction("delete", "Uninstall", danger = true) { Actions.uninstall(ctx, app); ui.close() },
     )
 
@@ -171,6 +176,6 @@ fun PairMenu(st: HomeState, ui: Ui) {
         }
         MenuLine(MenuAction("splitscreen_left", "Open") { ui.close(); Actions.openPair(ctx, st, p) })
         MenuLine(MenuAction("edit", "Edit") { ui.editPair(p) })
-        MenuLine(MenuAction("delete", "Delete", danger = true) { st.deletePair(p.id); ui.close() })
+        MenuLine(MenuAction("delete", "Delete", danger = true) { ui.change(st, p.name, "deleted", glyph = "join") { st.deletePair(p.id) }; ui.close() })
     }
 }

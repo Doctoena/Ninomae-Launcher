@@ -127,21 +127,30 @@ fun HomeGrid(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
         ui.jumpToPage?.let { pager.animateScrollToPage((it + off).coerceIn(0, pages - 1)) }
         ui.jumpToPage = null
     }
-    // Hold a drag at the left or right edge to turn the page.
-    LaunchedEffect(dragging) {
+    // Hold a drag at the left or right edge to turn the page. Unfolded, outside edit mode, an app gets the two sides of the screen to open on there.
+    LaunchedEffect(dragging, compact) {
         var dwell = 0
         val edge = with(density) { 32.dp.toPx() }
         while (ui.drag != null) {
             delay(100)
             val p = ui.dragPos
             val r = ui.gridRect
+            if (ui.sides) {
+                // Over the clock or the dock it's an ordinary drag again.
+                if (p.y < ui.sidesRect.top || p.y > ui.sidesRect.bottom) ui.sides = false
+                dwell = 0
+                continue
+            }
             val dir = when {
                 p.y !in r.top..r.bottom -> 0
                 p.x < r.left + edge -> -1
                 p.x > r.right - edge -> 1
                 else -> 0
             }
-            if (dir == 0) dwell = 0 else if (++dwell >= 6) {
+            if (dir == 0) dwell = 0
+            else if (!compact && !ui.editing && ui.drag?.src?.app != null) {
+                if (++dwell >= 4 && p.y >= ui.sidesRect.top) { dwell = 0; ui.beside = null; ui.sides = true }
+            } else if (++dwell >= 6) {
                 dwell = 0
                 val t = pager.currentPage + dir
                 if (t in 0 until pager.pageCount) pager.animateScrollToPage(t)
@@ -192,7 +201,7 @@ fun HomeGrid(st: HomeState, ui: Ui, compact: Boolean, modifier: Modifier) {
                     items.forEach { item ->
                         key(item.id) { ItemView(st, ui, item, cw, ch, badged) }
                     }
-                    if (dragging && ui.page == page) DropHint(st, ui, cw, ch)
+                    if (dragging && !ui.sides && ui.page == page) DropHint(st, ui, cw, ch)
                 } }
             }
         }

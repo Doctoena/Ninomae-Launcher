@@ -64,7 +64,7 @@ fun PairMaker(st: HomeState, ui: Ui, modifier: Modifier) {
 
     Column(modifier.float(st).holdTaps().padding(top = 10.dp, bottom = 12.dp)) {
         PanelTitle(if (editing != null) "Edit pair" else "New pair") {
-            if (editing != null) PanelWord("Delete", DangerRed) { st.deletePair(editing.id); ui.close() }
+            if (editing != null) PanelWord("Delete", DangerRed) { ui.change(st, editing.name, "deleted", glyph = "join") { st.deletePair(editing.id) }; ui.close() }
             Box(Modifier.size(44.dp).clip(CircleShape).clickable { ui.close() }, contentAlignment = Alignment.Center) { Glyph("close", size = 22.dp, color = pal.sub) }
         }
 
@@ -146,7 +146,7 @@ private fun RowScope.Half(app: AppEntry?, selected: Boolean, shape: Shape, onCli
     }
 }
 
-private fun autoName(a: AppEntry?, b: AppEntry?): String? {
+internal fun autoName(a: AppEntry?, b: AppEntry?): String? {
     if (a == null || b == null) return null
     fun short(s: String) = s.substringBefore(' ').take(8)
     return "${short(a.label)} & ${short(b.label)}"

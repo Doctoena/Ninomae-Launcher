@@ -218,7 +218,9 @@ fun BoxScope.EditTools(st: HomeState, ui: Ui, cover: Boolean) {
         contentAlignment = Alignment.TopCenter,
         label = "editTools",
     ) { what ->
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        // The bar that undoes something comes between the page and the words, which make room.
+        val down by animateFloatAsState(if (ui.offer != null && what != "add") OFFER_H.value - 4f else 0f, spring(1f, 420f), label = "wordsDown")
+        Box(Modifier.fillMaxSize().graphicsLayer { translationY = down * density }, contentAlignment = Alignment.TopCenter) {
             when {
                 what == "drop" -> DropWord(ui, cover)
                 what.startsWith("pick:") -> st.home.firstOrNull { it.id == what.drop(5) }?.let { PickedWords(st, ui, it, cover) }
@@ -277,13 +279,13 @@ private fun PickedWords(st: HomeState, ui: Ui, item: HomeItem, cover: Boolean) {
     Column(Modifier.padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Lbl(itemName(st, ctx, item) + if (item.resizable) ", ${item.w} × ${item.h}" else "", size = 13.sp, color = pal.sub)
         Row {
-            if (app != null) Word("Rename", cover) { ui.selected = null; ui.rename(app.key) }
+            if (app != null) Word("Name and icon", cover) { ui.selected = null; ui.rename(app.key) }
             if (item.type == "folder") Word("Open", cover) { ui.selected = null; ui.openFolder(item.id) }
             if (item.type == "stack") Word("Unstack", cover) {
                 val i = (ui.stackPage[item.id] ?: 0).coerceIn(0, item.apps.lastIndex)
                 st.unstack(item.id, item.apps[i])
             }
-            Word("Remove", cover, Danger) { ui.selected = null; st.removeItem(item.id) }
+            Word("Remove", cover, Danger) { ui.selected = null; ui.change(st, itemName(st, ctx, item), "removed", app, itemGlyph(item)) { st.removeItem(item.id) } }
             Word("Done", cover, pal.acc, bold = true) { ui.selected = null }
         }
     }
@@ -353,7 +355,7 @@ private fun AddTray(st: HomeState, ui: Ui, cover: Boolean) {
             } + sources.map { s -> Addable(s.pkg, s.label, { openPicker(s.pkg, 0) }, null) { Box(Modifier.graphicsLayer { scaleX = 1.3f; scaleY = 1.3f }) { SourceMark(s) } } }
             else -> apps.filter { tab == 2 || it.key !in here }.map { app ->
                 Addable(app.key, app.label, {
-                    if (tab == 0) st.addAppToHome(app.key, screen, page)
+                    if (tab == 0) ui.adding(st, app.label, app) { st.addAppToHome(app.key, screen, page) }
                     else chosen = if (app.key in chosen) chosen - app.key else chosen + app.key
                 }, if (tab == 0) ({ DragSrc(appKey = app.key, fresh = true) }) else null) { PieceIcon(app, 40.dp) }
             }

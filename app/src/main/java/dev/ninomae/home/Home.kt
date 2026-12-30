@@ -80,7 +80,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
-enum class Layer { None, Apps, Menu, PairMenu, PairMaker, Settings, Widgets, Folder, Rename, Tags, TagEdit, Edge, Day }
+enum class Layer { None, Apps, Menu, PairMenu, PairMaker, Settings, Widgets, Folder, Rename, Tags, TagEdit, Edge, Day, Beside }
 
 /** What all pages share (the dock, the page dots) steps out between two pages in edit mode, where each page is a card of its own. */
 val Ui.sharedAlpha: Float get() = 1f - (kotlin.math.abs(pos - pos.roundToInt()) * 3f).coerceAtMost(1f) * editFade
@@ -144,9 +144,27 @@ class Ui {
         private set
     private var noteStamp by mutableIntStateOf(0)
     /** Show [text] above the dock; showing it again starts its timer over. */
-    fun note(text: String) { dockNote = text; noteStamp++ }
+    fun note(text: String) { offer = null; dockNote = text; noteStamp++ }
     val noteKey get() = noteStamp
     fun clearNote() { dockNote = null }
+
+    /** The bar above the dock with something to undo or keep. */
+    var offer by mutableStateOf<BarOffer?>(null)
+        private set
+    /** Show [o] in place of any other. [before] is how things stood, whose widgets have to stay for as long as it can be undone. */
+    fun show(st: HomeState, o: BarOffer, before: Snap? = null) { dockNote = null; offer = o; st.dropWidgets(before) }
+    fun dropOffer(st: HomeState, o: BarOffer) { if (offer === o) { offer = null; st.dropWidgets() } }
+
+    /** An app is being dragged at the unfolded screen's edge, so its two sides show. */
+    var sides by mutableStateOf(false)
+    var beside by mutableStateOf<Beside?>(null)
+    /** Two apps just opened from there, and when. */
+    var opened: Pair<String, String>? = null
+    var openedAt = 0L
+
+    /** Ask for a picture for an icon, and the one that was picked. */
+    var pickPicture: () -> Unit = {}
+    var picked by mutableStateOf<String?>(null)
 
     /** The edge sidebar: where its top sits (root px) and the icon under the finger (-1 for none). */
     var edgeTop by mutableFloatStateOf(0f)
@@ -360,7 +378,7 @@ fun Home(st: HomeState, ui: Ui) {
             animate(ui.dayMore, if (ui.layer == Layer.Day && ui.dayFull) 1f else 0f, animationSpec = spring(1f, 380f)) { v, _ -> ui.dayMore = v }
         }
         // Each screen has its own: folding or unfolding the phone closes it.
-        LaunchedEffect(compact) { if (ui.layer == Layer.Day) ui.close() }
+        LaunchedEffect(compact) { ui.sides = false; if (ui.layer == Layer.Day || ui.layer == Layer.Beside) ui.close() }
         LaunchedEffect(ui.layer) {
             animate(ui.settings, if (ui.layer == Layer.Settings) 1f else 0f, animationSpec = spring(1f, 380f)) { v, _ -> ui.settings = v }
         }
@@ -520,13 +538,13 @@ fun Home(st: HomeState, ui: Ui) {
             Raised(ui.layer == Layer.PairMaker) { PairMaker(st, ui, wide.heightIn(max = 640.dp).fillMaxHeight()) }
             Raised(ui.layer == Layer.Tags) { TagsPanel(st, ui, wide) }
             Raised(ui.layer == Layer.TagEdit) { TagEditPanel(st, ui, wide) }
-            Raised(ui.layer == Layer.Rename) { RenamePanel(st, ui, wide) }
+            Raised(ui.layer == Layer.Rename) { NameIconPanel(st, ui, wide) }
         }
         // A new tag that wasn't saved goes again, however its panel was closed.
         LaunchedEffect(ui.layer) { if (ui.layer != Layer.TagEdit && ui.tagFresh) { ui.tagFresh = false; ui.tagId?.let { st.deleteTag(it) } } }
 
         // ---------- the wallpaper changed elsewhere: a one-time note above the dock ----------
-        if (st.glassNote && ui.layer == Layer.None && !ui.editing && ui.drag == null) {
+        if (st.glassNote && ui.offer == null && ui.layer == Layer.None && !ui.editing && ui.drag == null) {
             GlassNote(
                 st, ui,
                 Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars)
@@ -560,6 +578,25 @@ fun Home(st: HomeState, ui: Ui) {
         }
         if (ui.layer == Layer.PairMenu) {
             Anchored(ui.anchor, ui.above, 10f) { GrowIn(ui.above) { PairMenu(st, ui) } }
+        }
+
+        // ---------- open two apps side by side ----------
+        if (!compact) Sides(st, ui)
+
+        // ---------- something to undo: above the dock, or between the page and the words in edit mode ----------
+        OfferTimer(st, ui)
+        // Out of the way of a panel or picker opened meanwhile.
+        AnimatedVisibility(
+            ui.offer != null && ui.layer in setOf(Layer.None, Layer.Apps, Layer.Folder, Layer.Settings),
+            if (ui.editing) Modifier.align(Alignment.TopCenter).offset { IntOffset(0, (ui.cardBottom + (if (ui.tray == Tray.Add) -(OFFER_H + 8.dp) else 10.dp).toPx()).roundToInt()) }
+            else Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)).padding(bottom = 86.dp),
+            enter = fadeIn() + androidx.compose.animation.slideInVertically(spring(1f, 420f)) { it / 2 },
+            exit = fadeOut(),
+        ) {
+            // Kept while it fades out.
+            val last = remember { arrayOfNulls<BarOffer>(1) }
+            ui.offer?.let { last[0] = it }
+            last[0]?.let { OfferBar(st, ui, it, minOf(screenW - 32.dp, 480.dp), Modifier) }
         }
 
         // ---------- dragging ----------
